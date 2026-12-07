@@ -1,0 +1,165 @@
+"use client";
+
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { supabase } from "@/lib/supabase";
+
+type Profile = { id: string; full_name: string; role: "admin" | "resident"; home_id: string | null };
+type Home = { id: string; house_number: string; resident_name: string };
+type Bill = { id: string; home_id: string; period: string; amount: number; status: "unpaid" | "pending" | "paid"; paid_at: string | null; homes?: Home };
+type Payment = { id: string; bill_id: string; transfer_reference: string; status: string; created_at: string; bills?: Bill };
+
+const money = (n: number) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(n);
+const periodLabel = (p: string) => {
+  const [y, m] = p.split("-").map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString("id-ID", { month: "long", year: "numeric" });
+};
+
+export default function HomePage() {
+  const [session, setSession] = useState<any>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [isSignup, setIsSignup] = useState(false);
+  const [homes, setHomes] = useState<Home[]>([]);
+  const [bills, setBills] = useState<Bill[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
+  const [newHouse, setNewHouse] = useState("");
+  const [newResident, setNewResident] = useState("");
+  const [period, setPeriod] = useState(new Date().toISOString().slice(0, 7));
+  const [transferRef, setTransferRef] = useState<Record<string, string>>({});
+  const [filter, setFilter] = useState("all");
+  const [notice, setNotice] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!supabase) return;
+    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, next) => setSession(next));
+    return () => listener.subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (session?.user) loadData();
+    else { setProfile(null); setHomes([]); setBills([]); setPayments([]); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session]);
+
+  async function loadData() {
+    if (!supabase || !session?.user) return;
+    setLoading(true);
+    const [{ data: p }, { data: h }, { data: b }, { data: pay }] = await Promise.all([
+      supabase.from("profiles").select("*").eq("id", session.user.id).single(),
+      supabase.from("homes").select("*").order("house_number"),
+      supabase.from("bills").select("*, homes(*)").order("period", { ascending: false }),
+      supabase.from("payments").select("*, bills(*)").order("created_at", { ascending: false })
+    ]);
+    setProfile(p as Profile | null);
+    setHomes((h || []) as Home[]);
+    setBills((b || []) as Bill[]);
+    setPayments((pay || []) as Payment[]);
+    setLoading(false);
+  }
+
+  async function authSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!supabase) return;
+    setNotice("");
+    setLoading(true);
+    if (isSignup) {
+      const { error } = await supabase.auth.signUp({ email, password, options: { data: { full_name: fullName } } });
+      setNotice(error ? error.message : "Pendaftaran berhasil. Jika konfirmasi email aktif, cek email untuk verifikasi. Admin perlu menghubungkan akun ke nomor rumah.");
+    } else {
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) setNotice(error.message);
+    }
+    setLoading(false);
+  }
+
+  async function addHome(e: FormEvent) {
+    e.preventDefault();
+    if (!supabase) return;
+    const { error } = await supabase.from("homes").insert({ house_number: newHouse.trim().toUpperCase(), resident_name: newResident.trim() });
+    setNotice(error ? error.message : "Data rumah berhasil ditambahkan.");
+    setNewHouse(""); setNewResident("");
+    await loadData();
+  }
+
+  async function generateBills() {
+    if (!supabase) return;
+    setLoading(true); setNotice("");
+    const rows = homes.map(h => ({ home_id: h.id, period, amount: 55000 }));
+    const { error } = await supabase.from("bills").upsert(rows, { onConflict: "home_id,period", ignoreDuplicates: true });
+    setNotice(error ? error.message : `Tagihan ${periodLabel(period)} berhasil dibuat untuk ${homes.length} rumah (tagihan yang sudah ada tidak digandakan).`);
+    await loadData(); setLoading(false);
+  }
+
+  async function submitTransfer(bill: Bill) {
+    if (!supabase) return;
+    const ref = (transferRef[bill.id] || "").trim();
+    if (!ref) { setNotice("Isi nomor referensi atau keterangan transfer terlebih dahulu."); return; }
+    const { error } = await supabase.rpc("submit_ipl_payment", { p_bill_id: bill.id, p_transfer_reference: ref });
+    setNotice(error ? error.message : "Konfirmasi transfer terkirim dan menunggu verifikasi admin.");
+    await loadData();
+  }
+
+  async function verifyPayment(payment: Payment) {
+    if (!supabase) return;
+    const { error: pError } = await supabase.from("payments").update({ status: "verified" }).eq("id", payment.id);
+    if (!pError) {
+      const { error } = await supabase.from("bills").update({ status: "paid", paid_at: new Date().toISOString() }).eq("id", payment.bill_id);
+      setNotice(error ? error.message : "Pembayaran berhasil diverifikasi.");
+    } else setNotice(pError.message);
+    await loadData();
+  }
+
+  async function rejectPayment(payment: Payment) {
+    if (!supabase) return;
+    const { error } = await supabase.from("payments").update({ status: "rejected" }).eq("id", payment.id);
+    if (!error) await supabase.from("bills").update({ status: "unpaid" }).eq("id", payment.bill_id);
+    setNotice(error ? error.message : "Konfirmasi ditolak. Tagihan kembali belum dibayar.");
+    await loadData();
+  }
+
+  async function signOut() { await supabase?.auth.signOut(); }
+
+  const visibleBills = useMemo(() => bills.filter(b => filter === "all" || b.status === filter), [bills, filter]);
+  const paid = bills.filter(b => b.status === "paid");
+  const pending = bills.filter(b => b.status === "pending");
+  const unpaid = bills.filter(b => b.status === "unpaid");
+  const totalReceived = paid.reduce((sum, b) => sum + b.amount, 0);
+  const myBills = bills.filter(b => b.home_id === profile?.home_id);
+
+  if (!supabase) return <main className="shell"><section className="config card"><div className="brand-mark">IPL</div><p className="eyebrow">IPL MANAGEMENT</p><h1>Website siap dikonfigurasi</h1><p className="muted">Hubungkan project Supabase terlebih dahulu agar login, data warga, dan pembayaran tersimpan online.</p><ol><li>Buat project Supabase.</li><li>Salin URL project dan anon key ke file <code>.env.local</code>.</li><li>Jalankan SQL dari file <code>supabase-schema.sql</code>.</li><li>Deploy project ini ke Vercel.</li></ol><p className="hint">Panduan lengkap ada di README.md dalam paket project.</p></section></main>;
+
+  if (!session) return <main className="auth-wrap"><section className="auth-card card"><div className="brand-mark">IPL</div><p className="eyebrow">RESIDENTIAL PAYMENT SYSTEM</p><h1>{isSignup ? "Buat akun warga" : "Selamat datang kembali"}</h1><p className="muted">Kelola dan pantau iuran lingkungan dalam satu tempat.</p><form onSubmit={authSubmit} className="stack">{isSignup && <label>Nama lengkap<input required value={fullName} onChange={e => setFullName(e.target.value)} placeholder="Nama sesuai data rumah" /></label>}<label>Email<input type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="nama@email.com" /></label><label>Password<input type="password" required minLength={6} value={password} onChange={e => setPassword(e.target.value)} placeholder="Minimal 6 karakter" /></label><button className="primary" disabled={loading}>{loading ? "Memproses..." : isSignup ? "Daftar akun" : "Masuk"}</button></form><button className="link-button" onClick={() => { setIsSignup(!isSignup); setNotice(""); }}>{isSignup ? "Sudah punya akun? Masuk" : "Belum punya akun? Daftar warga"}</button>{notice && <p className="notice">{notice}</p>}</section></main>;
+
+  if (!profile) return <main className="shell"><section className="card config"><h2>Menyiapkan akun...</h2><p className="muted">Jika halaman ini tidak berubah, minta admin memeriksa profil akun di database.</p><button className="secondary" onClick={loadData}>Coba lagi</button><button className="link-button" onClick={signOut}>Keluar</button></section></main>;
+
+  const isAdmin = profile.role === "admin";
+
+  return <main className="shell">
+    <header className="topbar"><div className="brand"><div className="brand-mark small">IPL</div><div><strong>IPL Management</strong><span>Residential Payment System</span></div></div><div className="user-area"><span className="role-pill">{isAdmin ? "ADMIN" : "WARGA"}</span><button className="ghost" onClick={signOut}>Keluar</button></div></header>
+    <section className="welcome"><div><p className="eyebrow">DASHBOARD {isAdmin ? "PENGELOLA" : "WARGA"}</p><h1>Halo, {profile.full_name || session.user.email?.split("@")[0]} 👋</h1><p className="muted">{isAdmin ? "Pantau pembayaran dan kelola tagihan IPL perumahan." : "Lihat tagihan dan status pembayaran rumah Anda."}</p></div><div className="period-chip">{periodLabel(period)}</div></section>
+    {notice && <div className="notice">{notice}<button onClick={() => setNotice("")}>×</button></div>}
+    {isAdmin ? <>
+      <section className="stats-grid"><Stat title="Total rumah" value={String(homes.length)} note="Terdaftar" /><Stat title="Sudah lunas" value={String(paid.length)} note={money(totalReceived)} /><Stat title="Menunggu verifikasi" value={String(pending.length)} note="Perlu diperiksa" /><Stat title="Belum bayar" value={String(unpaid.length)} note={money(unpaid.reduce((s,b)=>s+b.amount,0))} /></section>
+      <section className="card section-card"><div className="section-heading"><div><p className="eyebrow">TAGIHAN BULANAN</p><h2>Buat tagihan IPL</h2><p className="muted">Satu tagihan Rp55.000 untuk setiap rumah per bulan.</p></div></div><div className="inline-form"><label>Periode tagihan<input type="month" value={period} onChange={e => setPeriod(e.target.value)} /></label><button className="primary" onClick={generateBills} disabled={loading || homes.length===0}>Buat tagihan semua rumah</button></div><div className="breakdown"><span>Uang sampah <b>Rp18.000</b></span><span>Security <b>Rp27.000</b></span><span>Kas <b>Rp5.000</b></span><span>Rukem <b>Rp5.000</b></span><strong>Total <b>Rp55.000</b></strong></div></section>
+      <section className="content-grid"><section className="card section-card"><div className="section-heading"><div><p className="eyebrow">PENDATAAN</p><h2>Data rumah</h2></div><span className="count">{homes.length} rumah</span></div><form className="stack compact" onSubmit={addHome}><label>Nomor rumah<input required value={newHouse} onChange={e=>setNewHouse(e.target.value)} placeholder="Contoh A-01" /></label><label>Nama warga<input required value={newResident} onChange={e=>setNewResident(e.target.value)} placeholder="Nama pemilik / penghuni" /></label><button className="secondary">+ Tambah rumah</button></form><div className="simple-list">{homes.map(h=><div className="list-row" key={h.id}><div><b>{h.house_number}</b><span>{h.resident_name}</span></div><span className="count">Rumah</span></div>)}</div></section>
+      <section className="card section-card"><div className="section-heading"><div><p className="eyebrow">PEMERIKSAAN</p><h2>Konfirmasi transfer</h2></div><span className="count">{payments.filter(p=>p.status==="pending").length} antrean</span></div><div className="simple-list">{payments.filter(p=>p.status==="pending").map(p=><div className="payment-row" key={p.id}><div><b>{p.bills?.period ? periodLabel(p.bills.period) : "Tagihan IPL"}</b><span>Referensi: {p.transfer_reference}</span></div><div className="actions"><button className="approve" onClick={()=>verifyPayment(p)}>Verifikasi</button><button className="reject" onClick={()=>rejectPayment(p)}>Tolak</button></div></div>)}{payments.filter(p=>p.status==="pending").length===0 && <p className="muted empty">Belum ada transfer yang menunggu verifikasi.</p>}</div></section></section>
+      <section className="card section-card"><div className="section-heading"><div><p className="eyebrow">REKAP</p><h2>Daftar tagihan</h2></div><select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">Semua status</option><option value="paid">Lunas</option><option value="pending">Menunggu</option><option value="unpaid">Belum bayar</option></select></div><BillTable bills={visibleBills} homes={homes} /></section>
+    </> : <>
+      <section className="resident-summary"><div className="card amount-card"><p className="eyebrow">IURAN PER BULAN</p><h2>Rp55.000</h2><p>Tagihan tetap per rumah</p><div className="breakdown"><span>Uang sampah <b>Rp18.000</b></span><span>Security <b>Rp27.000</b></span><span>Kas <b>Rp5.000</b></span><span>Rukem <b>Rp5.000</b></span></div></div><div className="card section-card home-card"><p className="eyebrow">DATA RUMAH</p><h2>{homes.find(h=>h.id===profile.home_id)?.house_number || "Belum ditautkan"}</h2><p>{homes.find(h=>h.id===profile.home_id)?.resident_name || "Hubungi admin untuk menghubungkan akun ke rumah Anda."}</p><span className="role-pill">1 rumah · 1 tagihan</span></div></section>
+      <section className="card section-card"><div className="section-heading"><div><p className="eyebrow">TAGIHAN SAYA</p><h2>Riwayat pembayaran</h2></div></div><BillTable bills={myBills} homes={homes} /><div className="payment-submit">{myBills.filter(b=>b.status!=="paid").map(b=><div className="pay-box" key={b.id}><div><b>{periodLabel(b.period)}</b><span>{money(b.amount)} · {b.status==="pending"?"Menunggu verifikasi":"Belum dibayar"}</span></div>{b.status!=="pending" && <div className="inline-form"><input value={transferRef[b.id]||""} onChange={e=>setTransferRef({...transferRef,[b.id]:e.target.value})} placeholder="Nomor referensi / keterangan transfer" /><button className="primary" onClick={()=>submitTransfer(b)}>Konfirmasi transfer</button></div>}</div>)}</div></section>
+    </>}
+    <footer>IPL Management <span>•</span> Data pembayaran tersimpan melalui Supabase</footer>
+  </main>;
+}
+
+function Stat({title,value,note}:{title:string;value:string;note:string}) {
+  return <div className="card stat"><span>{title}</span><strong>{value}</strong><small>{note}</small></div>;
+}
+function BillTable({bills,homes}:{bills:Bill[];homes:Home[]}) {
+  if (!bills.length) return <p className="muted empty">Belum ada tagihan. Admin dapat membuat tagihan bulanan dari dashboard.</p>;
+  return <div className="table-wrap"><table><thead><tr><th>Rumah</th><th>Periode</th><th>Tagihan</th><th>Status</th></tr></thead><tbody>{bills.map(b=><tr key={b.id}><td>{homes.find(h=>h.id===b.home_id)?.house_number || "Rumah"}</td><td>{periodLabel(b.period)}</td><td>{money(b.amount)}</td><td><span className={`status ${b.status}`}>{b.status==="paid"?"Lunas":b.status==="pending"?"Menunggu":"Belum bayar"}</span></td></tr>)}</tbody></table></div>;
+}
