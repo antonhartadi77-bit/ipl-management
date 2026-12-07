@@ -374,9 +374,14 @@ async function submitTransfer(bill: Bill) {
     >
       {loading ? "Mengirim..." : "Upload & Konfirmasi Pembayaran"}
     </button>
+        </button>
+      </div>
+    )}
   </div>
-)}</section>
-    </>}
+))}
+</div>
+</section>
+</>
     <footer>Cluster Celesta <span>•</span> Data pembayaran tersimpan melalui Supabase</footer>
   </main>;
 }
