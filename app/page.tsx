@@ -193,7 +193,7 @@ async function submitTransfer(bill: Bill) {
 
   setLoading(false);
 }
-  }
+  
 
   async function verifyPayment(payment: Payment) {
     if (!supabase) return;
