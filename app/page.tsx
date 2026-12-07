@@ -268,6 +268,7 @@ async function submitTransfer(bill: Bill) {
     </> : <>
       <section className="resident-summary"><div className="card amount-card"><p className="eyebrow">IURAN PER BULAN</p><h2>Rp55.000</h2><p>Tagihan tetap per rumah</p><div className="breakdown"><span>Uang sampah <b>Rp18.000</b></span><span>Security <b>Rp27.000</b></span><span>Kas <b>Rp5.000</b></span><span>Rukem <b>Rp5.000</b></span></div></div><div className="card section-card home-card"><p className="eyebrow">DATA RUMAH</p><h2>{homes.find(h=>h.id===profile.home_id)?.house_number || "Belum ditautkan"}</h2><p>{homes.find(h=>h.id===profile.home_id)?.resident_name || "Hubungi admin untuk menghubungkan akun ke rumah Anda."}</p><span className="role-pill">1 rumah · 1 tagihan</span></div></section>
       <section className="card section-card"><div className="section-heading"><div><p className="eyebrow">TAGIHAN SAYA</p><h2>Riwayat pembayaran</h2></div></div><BillTable bills={myBills} homes={homes} />
+
 <div className="payment-submit">
   {myBills
     .filter(b => b.status !== "paid")
@@ -341,43 +342,6 @@ async function submitTransfer(bill: Bill) {
         )}
       </div>
     ))}
-</div>
-
-    <label>
-      <b>Upload bukti pembayaran</b>
-      <input
-        type="file"
-        accept="image/jpeg,image/png,application/pdf"
-        onChange={e =>
-          setPaymentFiles({
-            ...paymentFiles,
-            [b.id]: e.target.files?.[0] || null
-          })
-        }
-        style={{
-          display: "block",
-          width: "100%",
-          marginTop: "8px"
-        }}
-      />
-      <small>
-        {paymentFiles[b.id]
-          ? `File dipilih: ${paymentFiles[b.id]?.name}`
-          : "JPG, PNG, atau PDF · Maksimal 5 MB"}
-      </small>
-    </label>
-
-  <button
-        className="primary"
-        disabled={loading}
-        onClick={() => submitTransfer(b)}
-      >
-        {loading ? "Mengirim..." : "Upload & Konfirmasi Pembayaran"}
-      </button>
-    </div>
-  )}
-</div>
-))}
 </div>
 </section>
 </>}
