@@ -6,7 +6,16 @@ import { supabase } from "@/lib/supabase";
 type Profile = { id: string; full_name: string; role: "admin" | "resident"; home_id: string | null };
 type Home = { id: string; house_number: string; resident_name: string };
 type Bill = { id: string; home_id: string; period: string; amount: number; status: "unpaid" | "pending" | "paid"; paid_at: string | null; homes?: Home };
-type Payment = { id: string; bill_id: string; transfer_reference: string; status: string; created_at: string; bills?: Bill };
+type Payment = {
+  id: string;
+  bill_id: string;
+  transfer_reference: string;
+  proof_path: string | null;
+  proof_url?: string | null;
+  status: string;
+  created_at: string;
+  bills?: Bill;
+};
 
 const money = (n: number) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(n);
 const periodLabel = (p: string) => {
@@ -28,6 +37,7 @@ export default function HomePage() {
   const [newResident, setNewResident] = useState("");
   const [period, setPeriod] = useState(new Date().toISOString().slice(0, 7));
   const [transferRef, setTransferRef] = useState<Record<string, string>>({});
+  const [paymentFiles, setPaymentFiles] = useState<Record<string, File | null>>({});
   const [filter, setFilter] = useState("all");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
@@ -57,8 +67,25 @@ export default function HomePage() {
     setProfile(p as Profile | null);
     setHomes((h || []) as Home[]);
     setBills((b || []) as Bill[]);
-    setPayments((pay || []) as Payment[]);
-    setLoading(false);
+   const paymentRows = (pay || []) as Payment[];
+
+const paymentsWithProof = await Promise.all(
+  paymentRows.map(async (payment) => {
+    if (!payment.proof_path) return payment;
+
+    const { data } = await supabase.storage
+      .from("payment-proofs")
+      .createSignedUrl(payment.proof_path, 600);
+
+    return {
+      ...payment,
+      proof_url: data?.signedUrl || null
+    };
+  })
+);
+
+setPayments(paymentsWithProof);
+setLoading(false);
   }
 
   async function authSubmit(e: FormEvent) {
@@ -94,13 +121,78 @@ export default function HomePage() {
     await loadData(); setLoading(false);
   }
 
-  async function submitTransfer(bill: Bill) {
-    if (!supabase) return;
-    const ref = (transferRef[bill.id] || "").trim();
-    if (!ref) { setNotice("Isi nomor referensi atau keterangan transfer terlebih dahulu."); return; }
-    const { error } = await supabase.rpc("submit_ipl_payment", { p_bill_id: bill.id, p_transfer_reference: ref });
-    setNotice(error ? error.message : "Konfirmasi transfer terkirim dan menunggu verifikasi admin.");
+async function submitTransfer(bill: Bill) {
+  if (!supabase) return;
+
+  const ref = (transferRef[bill.id] || "").trim();
+  const file = paymentFiles[bill.id];
+
+  if (!ref) {
+    setNotice("Isi nomor referensi transfer terlebih dahulu.");
+    return;
+  }
+
+  if (!file) {
+    setNotice("Pilih bukti pembayaran terlebih dahulu.");
+    return;
+  }
+
+  const allowedTypes = [
+    "image/jpeg",
+    "image/png",
+    "application/pdf"
+  ];
+
+  if (!allowedTypes.includes(file.type)) {
+    setNotice("File harus berupa JPG, PNG, atau PDF.");
+    return;
+  }
+
+  if (file.size > 5 * 1024 * 1024) {
+    setNotice("Ukuran file maksimal 5 MB.");
+    return;
+  }
+
+  setLoading(true);
+  setNotice("");
+
+  const extension =
+    file.type === "image/jpeg" ? "jpg" :
+    file.type === "image/png" ? "png" : "pdf";
+
+  const path =
+    `${session.user.id}/${bill.id}/${crypto.randomUUID()}.${extension}`;
+
+  const { error: uploadError } = await supabase.storage
+    .from("payment-proofs")
+    .upload(path, file, {
+      contentType: file.type,
+      upsert: false
+    });
+
+  if (uploadError) {
+    setNotice("Upload bukti gagal: " + uploadError.message);
+    setLoading(false);
+    return;
+  }
+
+  const { error } = await supabase.rpc("submit_ipl_payment", {
+    p_bill_id: bill.id,
+    p_transfer_reference: ref,
+    p_proof_path: path
+  });
+
+  if (error) {
+    setNotice("Konfirmasi gagal: " + error.message);
+  } else {
+    setNotice("Bukti pembayaran berhasil dikirim. Menunggu verifikasi admin.");
+    setTransferRef(prev => ({ ...prev, [bill.id]: "" }));
+    setPaymentFiles(prev => ({ ...prev, [bill.id]: null }));
     await loadData();
+  }
+
+  setLoading(false);
+}
   }
 
   async function verifyPayment(payment: Payment) {
@@ -155,11 +247,76 @@ export default function HomePage() {
       <section className="stats-grid"><Stat title="Total rumah" value={String(homes.length)} note="Terdaftar" /><Stat title="Sudah lunas" value={String(paid.length)} note={money(totalReceived)} /><Stat title="Menunggu verifikasi" value={String(pending.length)} note="Perlu diperiksa" /><Stat title="Belum bayar" value={String(unpaid.length)} note={money(unpaid.reduce((s,b)=>s+b.amount,0))} /></section>
       <section className="card section-card"><div className="section-heading"><div><p className="eyebrow">TAGIHAN BULANAN</p><h2>Buat tagihan IPL</h2><p className="muted">Satu tagihan Rp55.000 untuk setiap rumah per bulan.</p></div></div><div className="inline-form"><label>Periode tagihan<input type="month" value={period} onChange={e => setPeriod(e.target.value)} /></label><button className="primary" onClick={generateBills} disabled={loading || homes.length===0}>Buat tagihan semua rumah</button></div><div className="breakdown"><span>Uang sampah <b>Rp18.000</b></span><span>Security <b>Rp27.000</b></span><span>Kas <b>Rp5.000</b></span><span>Rukem <b>Rp5.000</b></span><strong>Total <b>Rp55.000</b></strong></div></section>
       <section className="content-grid"><section className="card section-card"><div className="section-heading"><div><p className="eyebrow">PENDATAAN</p><h2>Data rumah</h2></div><span className="count">{homes.length} rumah</span></div><form className="stack compact" onSubmit={addHome}><label>Nomor rumah<input required value={newHouse} onChange={e=>setNewHouse(e.target.value)} placeholder="Contoh A-01" /></label><label>Nama warga<input required value={newResident} onChange={e=>setNewResident(e.target.value)} placeholder="Nama pemilik / penghuni" /></label><button className="secondary">+ Tambah rumah</button></form><div className="simple-list">{homes.map(h=><div className="list-row" key={h.id}><div><b>{h.house_number}</b><span>{h.resident_name}</span></div><span className="count">Rumah</span></div>)}</div></section>
-      <section className="card section-card"><div className="section-heading"><div><p className="eyebrow">PEMERIKSAAN</p><h2>Konfirmasi transfer</h2></div><span className="count">{payments.filter(p=>p.status==="pending").length} antrean</span></div><div className="simple-list">{payments.filter(p=>p.status==="pending").map(p=><div className="payment-row" key={p.id}><div><b>{p.bills?.period ? periodLabel(p.bills.period) : "Tagihan IPL"}</b><span>Referensi: {p.transfer_reference}</span></div><div className="actions"><button className="approve" onClick={()=>verifyPayment(p)}>Verifikasi</button><button className="reject" onClick={()=>rejectPayment(p)}>Tolak</button></div></div>)}{payments.filter(p=>p.status==="pending").length===0 && <p className="muted empty">Belum ada transfer yang menunggu verifikasi.</p>}</div></section></section>
+      <section className="card section-card"><div className="section-heading"><div><p className="eyebrow">PEMERIKSAAN</p><h2>Konfirmasi transfer</h2></div><span className="count">{payments.filter(p=>p.status==="pending").length} antrean</span></div><div className="simple-list">{payments.filter(p=>p.status==="pending").map(p=><div className="payment-row" key={p.id}><div><b>{p.bills?.period ? periodLabel(p.bills.period) : "Tagihan IPL"}</b><span>Referensi: {p.transfer_reference}</span>
+
+{p.proof_url && (
+  <a
+    href={p.proof_url}
+    target="_blank"
+    rel="noopener noreferrer"
+    style={{
+      display: "inline-block",
+      marginTop: "8px",
+      color: "#176B48",
+      fontWeight: 600
+    }}
+  >
+    Lihat Bukti Pembayaran ↗
+  </a>
+)}</div><div className="actions"><button className="approve" onClick={()=>verifyPayment(p)}>Verifikasi</button><button className="reject" onClick={()=>rejectPayment(p)}>Tolak</button></div></div>)}{payments.filter(p=>p.status==="pending").length===0 && <p className="muted empty">Belum ada transfer yang menunggu verifikasi.</p>}</div></section></section>
       <section className="card section-card"><div className="section-heading"><div><p className="eyebrow">REKAP</p><h2>Daftar tagihan</h2></div><select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">Semua status</option><option value="paid">Lunas</option><option value="pending">Menunggu</option><option value="unpaid">Belum bayar</option></select></div><BillTable bills={visibleBills} homes={homes} /></section>
     </> : <>
       <section className="resident-summary"><div className="card amount-card"><p className="eyebrow">IURAN PER BULAN</p><h2>Rp55.000</h2><p>Tagihan tetap per rumah</p><div className="breakdown"><span>Uang sampah <b>Rp18.000</b></span><span>Security <b>Rp27.000</b></span><span>Kas <b>Rp5.000</b></span><span>Rukem <b>Rp5.000</b></span></div></div><div className="card section-card home-card"><p className="eyebrow">DATA RUMAH</p><h2>{homes.find(h=>h.id===profile.home_id)?.house_number || "Belum ditautkan"}</h2><p>{homes.find(h=>h.id===profile.home_id)?.resident_name || "Hubungi admin untuk menghubungkan akun ke rumah Anda."}</p><span className="role-pill">1 rumah · 1 tagihan</span></div></section>
-      <section className="card section-card"><div className="section-heading"><div><p className="eyebrow">TAGIHAN SAYA</p><h2>Riwayat pembayaran</h2></div></div><BillTable bills={myBills} homes={homes} /><div className="payment-submit">{myBills.filter(b=>b.status!=="paid").map(b=><div className="pay-box" key={b.id}><div><b>{periodLabel(b.period)}</b><span>{money(b.amount)} · {b.status==="pending"?"Menunggu verifikasi":"Belum dibayar"}</span></div>{b.status!=="pending" && <div className="inline-form"><input value={transferRef[b.id]||""} onChange={e=>setTransferRef({...transferRef,[b.id]:e.target.value})} placeholder="Nomor referensi / keterangan transfer" /><button className="primary" onClick={()=>submitTransfer(b)}>Konfirmasi transfer</button></div>}</div>)}</div></section>
+      <section className="card section-card"><div className="section-heading"><div><p className="eyebrow">TAGIHAN SAYA</p><h2>Riwayat pembayaran</h2></div></div><BillTable bills={myBills} homes={homes} /><div className="payment-submit">{myBills.filter(b=>b.status!=="paid").map(b=><div className="pay-box" key={b.id}><div><b>{periodLabel(b.period)}</b><span>{money(b.amount)} · {b.status==="pending"?"Menunggu verifikasi":"Belum dibayar"}</span></div>{b.status !== "pending" && (
+  <div className="inline-form" style={{
+    flexDirection: "column",
+    alignItems: "stretch",
+    gap: "12px"
+  }}>
+    <input
+      value={transferRef[b.id] || ""}
+      onChange={e =>
+        setTransferRef({
+          ...transferRef,
+          [b.id]: e.target.value
+        })
+      }
+      placeholder="Nomor referensi / keterangan transfer"
+    />
+
+    <label>
+      <b>Upload bukti pembayaran</b>
+      <input
+        type="file"
+        accept="image/jpeg,image/png,application/pdf"
+        onChange={e =>
+          setPaymentFiles({
+            ...paymentFiles,
+            [b.id]: e.target.files?.[0] || null
+          })
+        }
+        style={{
+          display: "block",
+          width: "100%",
+          marginTop: "8px"
+        }}
+      />
+      <small>
+        {paymentFiles[b.id]
+          ? `File dipilih: ${paymentFiles[b.id]?.name}`
+          : "JPG, PNG, atau PDF · Maksimal 5 MB"}
+      </small>
+    </label>
+
+    <button
+      className="primary"
+      disabled={loading}
+      onClick={() => submitTransfer(b)}
+    >
+      {loading ? "Mengirim..." : "Upload & Konfirmasi Pembayaran"}
+    </button>
+  </div>
+)}<input value={transferRef[b.id]||""} onChange={e=>setTransferRef({...transferRef,[b.id]:e.target.value})} placeholder="Nomor referensi / keterangan transfer" /><button className="primary" onClick={()=>submitTransfer(b)}>Konfirmasi transfer</button></div>}</div>)}</div></section>
     </>}
     <footer>Cluster Celesta <span>•</span> Data pembayaran tersimpan melalui Supabase</footer>
   </main>;
