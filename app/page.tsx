@@ -267,22 +267,81 @@ async function submitTransfer(bill: Bill) {
       <section className="card section-card"><div className="section-heading"><div><p className="eyebrow">REKAP</p><h2>Daftar tagihan</h2></div><select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">Semua status</option><option value="paid">Lunas</option><option value="pending">Menunggu</option><option value="unpaid">Belum bayar</option></select></div><BillTable bills={visibleBills} homes={homes} /></section>
     </> : <>
       <section className="resident-summary"><div className="card amount-card"><p className="eyebrow">IURAN PER BULAN</p><h2>Rp55.000</h2><p>Tagihan tetap per rumah</p><div className="breakdown"><span>Uang sampah <b>Rp18.000</b></span><span>Security <b>Rp27.000</b></span><span>Kas <b>Rp5.000</b></span><span>Rukem <b>Rp5.000</b></span></div></div><div className="card section-card home-card"><p className="eyebrow">DATA RUMAH</p><h2>{homes.find(h=>h.id===profile.home_id)?.house_number || "Belum ditautkan"}</h2><p>{homes.find(h=>h.id===profile.home_id)?.resident_name || "Hubungi admin untuk menghubungkan akun ke rumah Anda."}</p><span className="role-pill">1 rumah · 1 tagihan</span></div></section>
-      <section className="card section-card"><div className="section-heading"><div><p className="eyebrow">TAGIHAN SAYA</p><h2>Riwayat pembayaran</h2></div></div><BillTable bills={myBills} homes={homes} /><div className="payment-submit">{myBills.filter(b=>b.status!=="paid").map(b=><div className="pay-box" key={b.id}><div><b>{periodLabel(b.period)}</b><span>{money(b.amount)} · {b.status==="pending"?"Menunggu verifikasi":"Belum dibayar"}</span></div>{b.status !== "pending" && (
-  <div className="inline-form" style={{
-    flexDirection: "column",
-    alignItems: "stretch",
-    gap: "12px"
-  }}>
-    <input
-      value={transferRef[b.id] || ""}
-      onChange={e =>
-        setTransferRef({
-          ...transferRef,
-          [b.id]: e.target.value
-        })
-      }
-      placeholder="Nomor referensi / keterangan transfer"
-    />
+      <section className="card section-card"><div className="section-heading"><div><p className="eyebrow">TAGIHAN SAYA</p><h2>Riwayat pembayaran</h2></div></div><BillTable bills={myBills} homes={homes} />
+<div className="payment-submit">
+  {myBills
+    .filter(b => b.status !== "paid")
+    .map(b => (
+      <div className="pay-box" key={b.id}>
+        <div>
+          <b>{periodLabel(b.period)}</b>
+          <span>
+            {money(b.amount)} · {
+              b.status === "pending"
+                ? "Menunggu verifikasi"
+                : "Belum dibayar"
+            }
+          </span>
+        </div>
+
+        {b.status !== "pending" && (
+          <div
+            className="inline-form"
+            style={{
+              flexDirection: "column",
+              alignItems: "stretch",
+              gap: "12px"
+            }}
+          >
+            <input
+              value={transferRef[b.id] || ""}
+              onChange={e =>
+                setTransferRef({
+                  ...transferRef,
+                  [b.id]: e.target.value
+                })
+              }
+              placeholder="Nomor referensi / keterangan transfer"
+            />
+
+            <label>
+              <b>Upload bukti pembayaran</b>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,application/pdf"
+                onChange={e =>
+                  setPaymentFiles({
+                    ...paymentFiles,
+                    [b.id]: e.target.files?.[0] || null
+                  })
+                }
+                style={{
+                  display: "block",
+                  width: "100%",
+                  marginTop: "8px"
+                }}
+              />
+              <small>
+                {paymentFiles[b.id]
+                  ? `File dipilih: ${paymentFiles[b.id]?.name}`
+                  : "JPG, PNG, atau PDF · Maksimal 5 MB"}
+              </small>
+            </label>
+
+            <button
+              className="primary"
+              disabled={loading}
+              onClick={() => submitTransfer(b)}
+            >
+              {loading
+                ? "Mengirim..."
+                : "Upload & Konfirmasi Pembayaran"}
+            </button>
+          </div>
+        )}
+      </div>
+    ))}
+</div>
 
     <label>
       <b>Upload bukti pembayaran</b>
