@@ -141,7 +141,7 @@ export default function HomePage() {
 
         client
           .from("payments")
-          .select("*, bills(*)")
+          .select("*, bills(*, homes(*))")
           .order("created_at", { ascending: false })
       ]);
 
@@ -791,14 +791,22 @@ export default function HomePage() {
                     <div className="payment-row" key={p.id}>
                       <div>
                         <b>
-                          {p.bills?.period
-                            ? periodLabel(p.bills.period)
-                            : "Tagihan IPL"}
+                     {p.bills?.period
+    ? periodLabel(p.bills.period)
+    : "Tagihan IPL"}
                         </b>
 
-                        <span>
-                          Referensi: {p.transfer_reference}
-                        </span>
+                      <span>
+  Nama penghuni: {p.bills?.homes?.resident_name || "Tidak tersedia"}
+</span>
+
+<span>
+  Nomor rumah: {p.bills?.homes?.house_number || "Tidak tersedia"}
+</span>
+
+<span>
+  Referensi: {p.transfer_reference}
+</span>
 
                         {p.proof_url && (
                           <a
