@@ -69,8 +69,27 @@ export default function HomePage() {
     setBills((b || []) as Bill[]);
    const paymentRows = (pay || []) as Payment[];
 
+const client = supabase;
+
+if (!client) return;
+
 const paymentsWithProof = await Promise.all(
   paymentRows.map(async (payment) => {
+    if (!payment.proof_path) return payment;
+
+    const { data } = await client.storage
+      .from("payment-proofs")
+      .createSignedUrl(payment.proof_path, 600);
+
+    return {
+      ...payment,
+      proof_url: data?.signedUrl || null
+    };
+  })
+);
+
+setPayments(paymentsWithProof);
+setLoading(false);
     if (!payment.proof_path) return payment;
 
     const { data } = await supabase.storage
