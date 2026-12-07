@@ -139,7 +139,16 @@ export default function HomePage() {
   const isAdmin = profile.role === "admin";
 
   return <main className="shell">
-    <header className="topbar"><div className="brand"><div className="brand-mark small">IPL</div><div><strong>Cluster Celesta</strong><span>Residential Payment System</span></div></div><div className="user-area"><span className="role-pill">{isAdmin ? "ADMIN" : "WARGA"}</span><button className="ghost" onClick={signOut}>Keluar</button></div></header>
+    <header className="topbar"><div className="brand"><img
+  src="/logo.png"
+  alt="Logo Cluster Celesta"
+  className="brand-mark small"
+  style={{
+    width: "42px",
+    height: "42px",
+    objectFit: "contain"
+  }}
+/><div><strong>Cluster Celesta</strong><span>Residential Payment System</span></div></div><div className="user-area"><span className="role-pill">{isAdmin ? "ADMIN" : "WARGA"}</span><button className="ghost" onClick={signOut}>Keluar</button></div></header>
     <section className="welcome"><div><p className="eyebrow">DASHBOARD {isAdmin ? "PENGELOLA" : "WARGA"}</p><h1>Halo, {profile.full_name || session.user.email?.split("@")[0]} 👋</h1><p className="muted">{isAdmin ? "Pantau pembayaran dan kelola tagihan IPL perumahan." : "Lihat tagihan dan status pembayaran rumah Anda."}</p></div><div className="period-chip">{periodLabel(period)}</div></section>
     {notice && <div className="notice">{notice}<button onClick={() => setNotice("")}>×</button></div>}
     {isAdmin ? <>
