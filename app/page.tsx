@@ -55,57 +55,61 @@ export default function HomePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session]);
 
-  async function loadData() {
-    if (!supabase || !session?.user) return;
-    setLoading(true);
-    const [{ data: p }, { data: h }, { data: b }, { data: pay }] = await Promise.all([
-      supabase.from("profiles").select("*").eq("id", session.user.id).single(),
-      supabase.from("homes").select("*").order("house_number"),
-      supabase.from("bills").select("*, homes(*)").order("period", { ascending: false }),
-      supabase.from("payments").select("*, bills(*)").order("created_at", { ascending: false })
+
+async function loadData() {
+  const client = supabase;
+
+  if (!client || !session?.user) return;
+
+  setLoading(true);
+
+  try {
+    const [
+      { data: p },
+      { data: h },
+      { data: b },
+      { data: pay }
+    ] = await Promise.all([
+      client.from("profiles").select("*").eq("id", session.user.id).single(),
+      client.from("homes").select("*").order("house_number"),
+      client.from("bills").select("*, homes(*)").order("period", { ascending: false }),
+      client.from("payments").select("*, bills(*)").order("created_at", { ascending: false })
     ]);
+
     setProfile(p as Profile | null);
     setHomes((h || []) as Home[]);
     setBills((b || []) as Bill[]);
-   const paymentRows = (pay || []) as Payment[];
 
-const client = supabase;
+    const paymentRows = (pay || []) as Payment[];
 
-if (!client) return;
+    const paymentsWithProof = await Promise.all(
+      paymentRows.map(async (payment) => {
+        if (!payment.proof_path) {
+          return {
+            ...payment,
+            proof_url: null
+          };
+        }
 
-const paymentsWithProof = await Promise.all(
-  paymentRows.map(async (payment) => {
-    if (!payment.proof_path) return payment;
+        const { data } = await client.storage
+          .from("payment-proofs")
+          .createSignedUrl(payment.proof_path, 600);
 
-    const { data } = await client.storage
-      .from("payment-proofs")
-      .createSignedUrl(payment.proof_path, 600);
+        return {
+          ...payment,
+          proof_url: data?.signedUrl || null
+        };
+      })
+    );
 
-    return {
-      ...payment,
-      proof_url: data?.signedUrl || null
-    };
-  })
-);
-
-setPayments(paymentsWithProof);
-setLoading(false);
-    if (!payment.proof_path) return payment;
-
-    const { data } = await supabase.storage
-      .from("payment-proofs")
-      .createSignedUrl(payment.proof_path, 600);
-
-    return {
-      ...payment,
-      proof_url: data?.signedUrl || null
-    };
-  })
-);
-
-setPayments(paymentsWithProof);
-setLoading(false);
+    setPayments(paymentsWithProof);
+  } catch (error) {
+    console.error("Gagal memuat data:", error);
+    setNotice("Gagal memuat data. Silakan coba kembali.");
+  } finally {
+    setLoading(false);
   }
+}
 
   async function authSubmit(e: FormEvent) {
     e.preventDefault();
