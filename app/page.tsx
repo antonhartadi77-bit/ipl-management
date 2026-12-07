@@ -374,7 +374,6 @@ async function submitTransfer(bill: Bill) {
     >
       {loading ? "Mengirim..." : "Upload & Konfirmasi Pembayaran"}
     </button>
-        </button>
       </div>
     )}
   </div>
