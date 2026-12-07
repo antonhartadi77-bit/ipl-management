@@ -375,7 +375,7 @@ async function submitTransfer(bill: Bill) {
       {loading ? "Mengirim..." : "Upload & Konfirmasi Pembayaran"}
     </button>
   </div>
-)}<input value={transferRef[b.id]||""} onChange={e=>setTransferRef({...transferRef,[b.id]:e.target.value})} placeholder="Nomor referensi / keterangan transfer" /><button className="primary" onClick={()=>submitTransfer(b)}>Konfirmasi transfer</button></div>}</div>)}</div></section>
+)}</section>
     </>}
     <footer>Cluster Celesta <span>•</span> Data pembayaran tersimpan melalui Supabase</footer>
   </main>;
