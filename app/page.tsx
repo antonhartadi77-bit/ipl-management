@@ -140,7 +140,7 @@ export default function HomePage() {
 
   return <main className="shell">
     <header className="topbar"><div className="brand"><img
-  src="/logo.png"
+  src="/celestalogo.png"
   alt="Logo Cluster Celesta"
   className="brand-mark small"
   style={{
