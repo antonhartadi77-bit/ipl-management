@@ -930,36 +930,38 @@ export default function HomePage() {
 
   const isAdmin = profile.role === "admin";
 
-  return (
-    <main className="shell">
-      <header className="topbar">
-        <div className="brand">
-          <img
-            src="/celestalogo.png"
-            alt="Logo Cluster Celesta"
-            className="brand-mark small"
-            style={{
-              width: "42px",
-              height: "42px",
-              objectFit: "contain"
-            }}
-          />
+ 
+return (
+  <main className="shell">
+    <header className="topbar">
+      <div className="brand">
+        <img
+          src="/celestalogo.png"
+          alt="Logo Cluster Celesta"
+          className="brand-logo"
+        />
 
-          <div>
-            <strong>Cluster Celesta</strong>
-            <span>Residential Payment System</span>
-          </div>
+        <div className="brand-info">
+          <strong>Cluster Celesta</strong>
+          <span>Residential Payment System</span>
         </div>
+      </div>
 
-        <div className="user-area">
-          <span className="role-pill">
-            {isAdmin ? "ADMIN" : "WARGA"}
-          </span>
-          <button className="ghost" onClick={signOut}>
-            Keluar
-          </button>
-        </div>
-      </header>
+      <div className="user-area">
+        <span className={`role-pill ${isAdmin ? "admin" : "resident"}`}>
+          {isAdmin ? "ADMIN" : "WARGA"}
+        </span>
+
+        <button
+          type="button"
+          className="logout-button"
+          onClick={signOut}
+        >
+          Keluar
+        </button>
+      </div>
+    </header>
+
 
       <section className="welcome">
         <div>
