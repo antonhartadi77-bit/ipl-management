@@ -35,6 +35,8 @@ type Payment = {
   proof_url?: string | null;
   status: string;
   created_at: string;
+  payment_method?: "transfer" | "cash";
+  recorded_by?: string | null;
   bills?: Bill;
 };
 
@@ -75,6 +77,11 @@ export default function HomePage() {
 
   const [transferRef, setTransferRef] = useState<Record<string, string>>({});
   const [paymentFiles, setPaymentFiles] = useState<Record<string, File | null>>({});
+
+  // ADMIN MANUAL PAYMENT STATE
+  const [manualBillId, setManualBillId] = useState("");
+  const [manualMethod, setManualMethod] = useState<"transfer" | "cash">("cash");
+  const [manualNote, setManualNote] = useState("");
 
   const [filter, setFilter] = useState("all");
   const [notice, setNotice] = useState("");
@@ -232,10 +239,11 @@ export default function HomePage() {
       error ? error.message : "Data rumah berhasil ditambahkan."
     );
 
-    setNewHouse("");
-    setNewResident("");
-
-    await loadData();
+    if (!error) {
+      setNewHouse("");
+      setNewResident("");
+      await loadData();
+    }
   }
 
   // GENERATE MONTHLY BILLS
@@ -368,12 +376,20 @@ export default function HomePage() {
     const client = supabase;
     if (!client) return;
 
-    const { error: pError } = await client
-      .from("payments")
-      .update({ status: "verified" })
-      .eq("id", payment.id);
+    setLoading(true);
 
-    if (!pError) {
+    try {
+      const { error: pError } = await client
+        .from("payments")
+        .update({ status: "verified" })
+        .eq("id", payment.id)
+        .eq("status", "pending");
+
+      if (pError) {
+        setNotice(pError.message);
+        return;
+      }
+
       const { error } = await client
         .from("bills")
         .update({
@@ -387,11 +403,11 @@ export default function HomePage() {
           ? error.message
           : "Pembayaran berhasil diverifikasi."
       );
-    } else {
-      setNotice(pError.message);
-    }
 
-    await loadData();
+      await loadData();
+    } finally {
+      setLoading(false);
+    }
   }
 
   // ADMIN REJECTS PAYMENT
@@ -399,25 +415,75 @@ export default function HomePage() {
     const client = supabase;
     if (!client) return;
 
-    const { error } = await client
-      .from("payments")
-      .update({ status: "rejected" })
-      .eq("id", payment.id);
+    setLoading(true);
 
-    if (!error) {
-      await client
-        .from("bills")
-        .update({ status: "unpaid" })
-        .eq("id", payment.bill_id);
+    try {
+      const { error } = await client
+        .from("payments")
+        .update({ status: "rejected" })
+        .eq("id", payment.id)
+        .eq("status", "pending");
+
+      if (!error) {
+        await client
+          .from("bills")
+          .update({ status: "unpaid" })
+          .eq("id", payment.bill_id);
+      }
+
+      setNotice(
+        error
+          ? error.message
+          : "Konfirmasi ditolak. Tagihan kembali belum dibayar."
+      );
+
+      await loadData();
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // ADMIN RECORDS MANUAL PAYMENT
+  async function recordManualPayment(e: FormEvent) {
+    e.preventDefault();
+
+    const client = supabase;
+
+    if (!client || !manualBillId) {
+      setNotice("Pilih tagihan warga terlebih dahulu.");
+      return;
     }
 
-    setNotice(
-      error
-        ? error.message
-        : "Konfirmasi ditolak. Tagihan kembali belum dibayar."
-    );
+    setLoading(true);
+    setNotice("");
 
-    await loadData();
+    try {
+      const { error } = await client.rpc("record_admin_ipl_payment", {
+        p_bill_id: manualBillId,
+        p_payment_method: manualMethod,
+        p_note: manualNote.trim() || null
+      });
+
+      if (error) {
+        setNotice("Gagal mencatat pembayaran: " + error.message);
+        return;
+      }
+
+      setNotice(
+        "Pembayaran berhasil dicatat. Status tagihan sekarang LUNAS."
+      );
+
+      setManualBillId("");
+      setManualMethod("cash");
+      setManualNote("");
+
+      await loadData();
+    } catch (error) {
+      console.error(error);
+      setNotice("Terjadi kesalahan saat mencatat pembayaran.");
+    } finally {
+      setLoading(false);
+    }
   }
 
   // SIGN OUT
@@ -445,6 +511,14 @@ export default function HomePage() {
 
   const myBills = bills.filter(
     (b) => b.home_id === profile?.home_id
+  );
+
+  const verifiedPayments = payments.filter(
+    (p) => p.status === "verified"
+  );
+
+  const unpaidBills = bills.filter(
+    (b) => b.status === "unpaid"
   );
 
   // SUPABASE CONFIGURATION CHECK
@@ -713,6 +787,138 @@ export default function HomePage() {
             </div>
           </section>
 
+          {/* ADMIN MANUAL PAYMENT */}
+          <section className="card section-card">
+            <div className="section-heading">
+              <div>
+                <p className="eyebrow">PEMBAYARAN WARGA</p>
+                <h2>Catat pembayaran manual</h2>
+                <p className="muted">
+                  Catat pembayaran warga yang dilaporkan langsung kepada admin.
+                </p>
+              </div>
+            </div>
+
+            <form
+              className="stack compact"
+              onSubmit={recordManualPayment}
+            >
+              <label>
+                Pilih warga dan tagihan
+                <select
+                  required
+                  value={manualBillId}
+                  onChange={(e) => setManualBillId(e.target.value)}
+                >
+                  <option value="">
+                    -- Pilih warga / nomor rumah --
+                  </option>
+
+                  {unpaidBills.map((b) => {
+                    const home = homes.find(
+                      (h) => h.id === b.home_id
+                    );
+
+                    return (
+                      <option key={b.id} value={b.id}>
+                        {home?.house_number || "Rumah"} -{" "}
+                        {home?.resident_name || "Tanpa nama"} -{" "}
+                        {periodLabel(b.period)} - {money(b.amount)}
+                      </option>
+                    );
+                  })}
+                </select>
+              </label>
+
+              <label>
+                Metode pembayaran
+                <select
+                  value={manualMethod}
+                  onChange={(e) =>
+                    setManualMethod(
+                      e.target.value as "transfer" | "cash"
+                    )
+                  }
+                >
+                  <option value="cash">Tunai</option>
+                  <option value="transfer">Transfer</option>
+                </select>
+              </label>
+
+              <label>
+                Keterangan pembayaran (opsional)
+                <input
+                  value={manualNote}
+                  onChange={(e) => setManualNote(e.target.value)}
+                  placeholder="Contoh: Diterima dari pemilik rumah"
+                />
+              </label>
+
+              <button
+                className="primary"
+                type="submit"
+                disabled={loading || !manualBillId}
+              >
+                {loading
+                  ? "Menyimpan..."
+                  : "Catat & Tandai Lunas"}
+              </button>
+
+              {unpaidBills.length === 0 && (
+                <p className="muted">
+                  Tidak ada tagihan yang belum dibayar saat ini.
+                </p>
+              )}
+            </form>
+          </section>
+
+          {/* PAYMENT HISTORY */}
+          <section className="card section-card">
+            <div className="section-heading">
+              <div>
+                <p className="eyebrow">RIWAYAT</p>
+                <h2>Pembayaran berhasil dicatat</h2>
+              </div>
+
+              <span className="count">
+                {verifiedPayments.length} pembayaran
+              </span>
+            </div>
+
+            <div className="simple-list">
+              {verifiedPayments.slice(0, 10).map((p) => (
+                <div className="list-row" key={p.id}>
+                  <div>
+                    <b>
+                      {p.bills?.homes?.house_number || "Rumah"} ·{" "}
+                      {p.bills?.homes?.resident_name || "Warga"}
+                    </b>
+
+                    <span>
+                      {p.bills?.period
+                        ? periodLabel(p.bills.period)
+                        : "Tagihan IPL"}
+                      {" · "}
+                      {p.payment_method === "cash"
+                        ? "Tunai"
+                        : "Transfer"}
+                    </span>
+
+                    <span>{p.transfer_reference}</span>
+                  </div>
+
+                  <span className="status paid">Lunas</span>
+                </div>
+              ))}
+
+              {verifiedPayments.length === 0 && (
+                <p className="muted empty">
+                  Belum ada riwayat pembayaran terverifikasi.
+                </p>
+              )}
+            </div>
+          </section>
+
           <section className="content-grid">
             {/* HOME MANAGEMENT */}
             <section className="card section-card">
@@ -721,6 +927,7 @@ export default function HomePage() {
                   <p className="eyebrow">PENDATAAN</p>
                   <h2>Data rumah</h2>
                 </div>
+
                 <span className="count">
                   {homes.length} rumah
                 </span>
@@ -762,6 +969,7 @@ export default function HomePage() {
                       <b>{h.house_number}</b>
                       <span>{h.resident_name}</span>
                     </div>
+
                     <span className="count">Rumah</span>
                   </div>
                 ))}
@@ -791,22 +999,26 @@ export default function HomePage() {
                     <div className="payment-row" key={p.id}>
                       <div>
                         <b>
-                     {p.bills?.period
-    ? periodLabel(p.bills.period)
-    : "Tagihan IPL"}
+                          {p.bills?.period
+                            ? periodLabel(p.bills.period)
+                            : "Tagihan IPL"}
                         </b>
 
-                      <span>
-  Nama penghuni: {p.bills?.homes?.resident_name || "Tidak tersedia"}
-</span>
+                        <span>
+                          Nama penghuni:{" "}
+                          {p.bills?.homes?.resident_name ||
+                            "Tidak tersedia"}
+                        </span>
 
-<span>
-  Nomor rumah: {p.bills?.homes?.house_number || "Tidak tersedia"}
-</span>
+                        <span>
+                          Nomor rumah:{" "}
+                          {p.bills?.homes?.house_number ||
+                            "Tidak tersedia"}
+                        </span>
 
-<span>
-  Referensi: {p.transfer_reference}
-</span>
+                        <span>
+                          Referensi: {p.transfer_reference}
+                        </span>
 
                         {p.proof_url && (
                           <a
@@ -828,6 +1040,7 @@ export default function HomePage() {
                       <div className="actions">
                         <button
                           className="approve"
+                          disabled={loading}
                           onClick={() => verifyPayment(p)}
                         >
                           Verifikasi
@@ -835,6 +1048,7 @@ export default function HomePage() {
 
                         <button
                           className="reject"
+                          disabled={loading}
                           onClick={() => rejectPayment(p)}
                         >
                           Tolak
