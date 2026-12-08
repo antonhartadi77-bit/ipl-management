@@ -1199,7 +1199,7 @@ export default function HomePage() {
                     <b>
                       {payment.payment_items?.length
                         ? money(paymentTotal(payment))
-                        : "Data lama"}
+                        : "Pembayaran Terverifikasi"}
                     </b>
                     <span className="status paid">Lunas</span>
                   </div>
