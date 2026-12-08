@@ -814,20 +814,30 @@ export default function HomePage() {
   }
 
   // HALAMAN LOGIN
+ // HALAMAN LOGIN
   if (!session) {
     return (
       <main className="auth-wrap">
         <section className="auth-card card">
-          <div className="brand-mark">IPL</div>
-          <p className="eyebrow">RESIDENTIAL PAYMENT SYSTEM</p>
+          <img
+            src="/celestalogo.png"
+            alt="Logo Cluster Celesta"
+            className="celesta-login-logo"
+          />
+
+          <p className="celesta-brand-name">
+            CLUSTER CELESTA
+          </p>
+
+          <p className="celesta-brand-subtitle">
+            RESIDENTIAL PAYMENT SYSTEM
+          </p>
 
           <h1>
-            {isSignup ? "Buat akun warga" : "Selamat datang kembali"}
+            {isSignup
+              ? "Daftar Warga"
+              : "Selamat Datang Warga Eropa"}
           </h1>
-
-          <p className="muted">
-            Kelola dan pantau iuran lingkungan dalam satu tempat.
-          </p>
 
           <form onSubmit={authSubmit} className="stack">
             {isSignup && (
@@ -865,7 +875,11 @@ export default function HomePage() {
               />
             </label>
 
-            <button className="primary" disabled={loading}>
+            <button
+              className="primary"
+              type="submit"
+              disabled={loading}
+            >
               {loading
                 ? "Memproses..."
                 : isSignup
@@ -875,6 +889,7 @@ export default function HomePage() {
           </form>
 
           <button
+            type="button"
             className="link-button"
             onClick={() => {
               setIsSignup(!isSignup);
