@@ -936,9 +936,17 @@ return (
     <header className="topbar">
       <div className="brand">
         <img
-          src="/celestalogo.png"
-          alt="Logo Cluster Celesta"
-          className="brand-logo"
+         src="/celestalogo.png"
+  alt="Logo Cluster Celesta"
+  className="brand-logo"
+  style={{
+    width: "48px",
+    height: "48px",
+    maxWidth: "48px",
+    maxHeight: "48px",
+    objectFit: "contain",
+    flex: "0 0 48px"
+  }}
         />
 
         <div className="brand-info">
