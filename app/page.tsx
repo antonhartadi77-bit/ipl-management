@@ -1,3 +1,4 @@
+
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
@@ -83,11 +84,11 @@ const periodLabel = (p: string) => {
 };
 
 const itemTotal = (items: BillItem[]) =>
-  items.reduce((sum, item) => sum + item.amount, 0);
+  items.reduce((sum, item) => sum + Number(item.amount || 0), 0);
 
 const paymentTotal = (payment: Payment) =>
   (payment.payment_items || []).reduce(
-    (sum, item) => sum + item.amount,
+    (sum, item) => sum + Number(item.amount || 0),
     0
   );
 
@@ -165,11 +166,11 @@ export default function HomePage() {
     setLoading(true);
 
     try {
+      // Ambil profil, rumah, tagihan, dan pembayaran
       const [
         { data: p, error: profileError },
         { data: h, error: homesError },
         { data: b, error: billsError },
-        { data: items, error: itemsError },
         { data: pay, error: paymentsError }
       ] = await Promise.all([
         client
@@ -189,10 +190,6 @@ export default function HomePage() {
           .order("period", { ascending: false }),
 
         client
-          .from("bill_items")
-          .select("*"),
-
-        client
           .from("payments")
           .select("*, bills(*, homes(*)), payment_items(*, bill_items(*))")
           .order("created_at", { ascending: false })
@@ -201,15 +198,40 @@ export default function HomePage() {
       if (profileError) throw profileError;
       if (homesError) throw homesError;
       if (billsError) throw billsError;
-      if (itemsError) throw itemsError;
       if (paymentsError) throw paymentsError;
+
+      const billRows = (b || []) as Bill[];
+
+      // Ambil rincian komponen melalui RPC.
+      // RPC get_ipl_bill_items mengembalikan data komponen untuk satu tagihan.
+      const itemResults = await Promise.all(
+        billRows.map(async (bill) => {
+          const { data, error } = await client.rpc(
+            "get_ipl_bill_items",
+            {
+              p_bill_id: bill.id
+            }
+          );
+
+          if (error) throw error;
+
+          // RPC tidak mengembalikan bill_id dan paid_at,
+          // jadi keduanya dilengkapi di sisi aplikasi.
+          return (data || []).map((item: any) => ({
+            ...item,
+            bill_id: bill.id,
+            paid_at: null
+          })) as BillItem[];
+        })
+      );
+
+      const itemRows = itemResults.flat();
 
       setProfile(p as Profile);
       setHomes((h || []) as Home[]);
-
-      const itemRows = (items || []) as BillItem[];
       setBillItems(itemRows);
 
+      // Hubungkan komponen ke tagihan masing-masing
       const itemMap = new Map<string, BillItem[]>();
 
       itemRows.forEach((item) => {
@@ -218,13 +240,14 @@ export default function HomePage() {
         itemMap.set(item.bill_id, current);
       });
 
-      const billRows = ((b || []) as Bill[]).map((bill) => ({
+      const billsWithItems = billRows.map((bill) => ({
         ...bill,
         bill_items: itemMap.get(bill.id) || []
       }));
 
-      setBills(billRows);
+      setBills(billsWithItems);
 
+      // Buat URL sementara untuk bukti pembayaran
       const paymentRows = (pay || []) as Payment[];
 
       const paymentsWithProof = await Promise.all(
@@ -233,9 +256,13 @@ export default function HomePage() {
             return { ...payment, proof_url: null };
           }
 
-          const { data } = await client.storage
+          const { data, error } = await client.storage
             .from("payment-proofs")
             .createSignedUrl(payment.proof_path, 600);
+
+          if (error) {
+            console.error("Gagal membuat URL bukti:", error);
+          }
 
           return {
             ...payment,
@@ -247,6 +274,7 @@ export default function HomePage() {
       setPayments(paymentsWithProof);
     } catch (error: any) {
       console.error("Gagal memuat data:", error);
+
       setNotice(
         "Gagal memuat data: " +
           (error?.message || "Silakan coba kembali.")
@@ -317,7 +345,7 @@ export default function HomePage() {
     }
   }
 
-  // BUAT TAGIHAN DAN RINCIAN KOMPONEN BULANAN
+  // BUAT TAGIHAN MENGGUNAKAN RPC
   async function generateBills() {
     const client = supabase;
     if (!client) return;
@@ -327,57 +355,36 @@ export default function HomePage() {
       return;
     }
 
+    if (!period) {
+      setNotice("Pilih periode tagihan terlebih dahulu.");
+      return;
+    }
+
     setLoading(true);
     setNotice("");
 
     try {
-      const rows = homes.map((home) => ({
-        home_id: home.id,
-        period,
-        amount: 55000
-      }));
-
-      const { error: billError } = await client
-        .from("bills")
-        .upsert(rows, {
-          onConflict: "home_id,period",
-          ignoreDuplicates: true
-        });
-
-      if (billError) throw billError;
-
-      const { data: monthlyBills, error: fetchError } = await client
-        .from("bills")
-        .select("id, home_id")
-        .eq("period", period)
-        .in("home_id", homes.map((home) => home.id));
-
-      if (fetchError) throw fetchError;
-
-      const componentRows = (monthlyBills || []).flatMap((bill) =>
-        COMPONENTS.map((component) => ({
-          bill_id: bill.id,
-          component_key: component.key,
-          component_name: component.name,
-          amount: component.amount
-        }))
+      // RPC ini membuat tagihan sekaligus empat komponen IPL
+      const results = await Promise.all(
+        homes.map((home) =>
+          client.rpc("create_single_ipl_bill", {
+            p_home_id: home.id,
+            p_period: period
+          })
+        )
       );
 
-      const { error: itemError } = await client
-        .from("bill_items")
-        .upsert(componentRows, {
-          onConflict: "bill_id,component_key",
-          ignoreDuplicates: true
-        });
+      const failed = results.find((result) => result.error);
 
-      if (itemError) throw itemError;
+      if (failed?.error) throw failed.error;
 
       setNotice(
-        `Tagihan ${periodLabel(period)} berhasil disiapkan untuk ${homes.length} rumah. Komponen yang sudah ada tidak digandakan.`
+        `Tagihan ${periodLabel(period)} berhasil disiapkan untuk ${homes.length} rumah.`
       );
 
       await loadData();
     } catch (error: any) {
+      console.error("Gagal membuat tagihan:", error);
       setNotice("Gagal membuat tagihan: " + error.message);
     } finally {
       setLoading(false);
@@ -406,8 +413,16 @@ export default function HomePage() {
     const file = paymentFiles[bill.id];
     const selectedIds = residentSelections[bill.id] || [];
 
-    if (!selectedIds.length) {
-      setNotice("Pilih minimal satu komponen IPL yang ingin dibayar.");
+    const currentlyUnpaidIds = (bill.bill_items || [])
+      .filter((item) => item.status === "unpaid")
+      .map((item) => item.id);
+
+    const validSelectedIds = selectedIds.filter((id) =>
+      currentlyUnpaidIds.includes(id)
+    );
+
+    if (!validSelectedIds.length) {
+      setNotice("Pilih minimal satu komponen IPL yang masih belum dibayar.");
       return;
     }
 
@@ -440,6 +455,8 @@ export default function HomePage() {
     setLoading(true);
     setNotice("");
 
+    let uploadedPath: string | null = null;
+
     try {
       const extension =
         file.type === "image/jpeg"
@@ -460,11 +477,13 @@ export default function HomePage() {
 
       if (uploadError) throw uploadError;
 
+      uploadedPath = path;
+
       const { error } = await client.rpc("submit_ipl_payment", {
         p_bill_id: bill.id,
         p_transfer_reference: ref,
         p_proof_path: path,
-        p_bill_item_ids: selectedIds
+        p_bill_item_ids: validSelectedIds
       });
 
       if (error) throw error;
@@ -491,7 +510,14 @@ export default function HomePage() {
       await loadData();
     } catch (error: any) {
       console.error(error);
+
       setNotice("Konfirmasi pembayaran gagal: " + error.message);
+
+      // Jika upload berhasil tetapi RPC gagal, file tidak dihapus otomatis.
+      // File tersebut tidak akan tercatat sebagai pembayaran.
+      if (uploadedPath) {
+        console.warn("File bukti yang belum terhubung:", uploadedPath);
+      }
     } finally {
       setLoading(false);
     }
@@ -562,7 +588,7 @@ export default function HomePage() {
     }
   }
 
-  // PILIH TAGIHAN MANUAL ADMIN BERDASARKAN RUMAH + PERIODE
+  // TAGIHAN MANUAL ADMIN BERDASARKAN RUMAH + PERIODE
   const manualBill = bills.find(
     (bill) =>
       bill.home_id === manualHomeId &&
@@ -577,9 +603,13 @@ export default function HomePage() {
       item.status === "unpaid"
   );
 
-  // DAFTAR PERIODE YANG SUDAH MEMILIKI TAGIHAN
+  // PERIODE HANYA MENAMPILKAN TAGIHAN DARI RUMAH YANG DIPILIH
   const availablePeriods = Array.from(
-    new Set(bills.map((bill) => bill.period))
+    new Set(
+      bills
+        .filter((bill) => bill.home_id === manualHomeId)
+        .map((bill) => bill.period)
+    )
   ).sort((a, b) => b.localeCompare(a));
 
   function toggleManualItem(itemId: string) {
@@ -601,8 +631,14 @@ export default function HomePage() {
       return;
     }
 
-    if (!manualSelectedItems.length) {
-      setNotice("Pilih minimal satu komponen yang dibayar.");
+    const currentlyUnpaidIds = manualAvailableItems.map((item) => item.id);
+
+    const validSelectedIds = manualSelectedItems.filter((id) =>
+      currentlyUnpaidIds.includes(id)
+    );
+
+    if (!validSelectedIds.length) {
+      setNotice("Pilih minimal satu komponen yang masih belum dibayar.");
       return;
     }
 
@@ -614,7 +650,7 @@ export default function HomePage() {
         p_bill_id: manualBill.id,
         p_payment_method: manualMethod,
         p_note: manualNote.trim() || null,
-        p_bill_item_ids: manualSelectedItems
+        p_bill_item_ids: validSelectedIds
       });
 
       if (error) throw error;
@@ -978,13 +1014,12 @@ export default function HomePage() {
                 <p className="eyebrow">PEMBAYARAN WARGA</p>
                 <h2>Catat pembayaran manual</h2>
                 <p className="muted">
-                  Pilih rumah dan periode secara terpisah, lalu pilih komponen yang sudah dibayar warga secara langsung kepada admin.
+                  Pilih rumah dan periode, lalu pilih komponen yang sudah dibayar warga secara langsung kepada admin.
                 </p>
               </div>
             </div>
 
             <form className="stack compact" onSubmit={recordManualPayment}>
-              {/* DROPDOWN RUMAH */}
               <label>
                 Pilih rumah
                 <select
@@ -992,6 +1027,7 @@ export default function HomePage() {
                   value={manualHomeId}
                   onChange={(e) => {
                     setManualHomeId(e.target.value);
+                    setManualPeriod("");
                     setManualSelectedItems([]);
                   }}
                 >
@@ -1004,12 +1040,12 @@ export default function HomePage() {
                 </select>
               </label>
 
-              {/* DROPDOWN PERIODE */}
               <label>
                 Pilih periode
                 <select
                   required
                   value={manualPeriod}
+                  disabled={!manualHomeId}
                   onChange={(e) => {
                     setManualPeriod(e.target.value);
                     setManualSelectedItems([]);
@@ -1024,7 +1060,6 @@ export default function HomePage() {
                 </select>
               </label>
 
-              {/* KOMPONEN MUNCUL SETELAH RUMAH + PERIODE DIPILIH */}
               {manualHomeId && manualPeriod && (
                 <>
                   {!manualBill ? (
@@ -1049,7 +1084,7 @@ export default function HomePage() {
 
                       {manualAvailableItems.length === 0 && (
                         <p className="muted">
-                          Tidak ada komponen yang tersedia untuk tagihan ini. Semua komponen mungkin sudah lunas atau sedang menunggu verifikasi.
+                          Tidak ada komponen yang tersedia. Semua komponen mungkin sudah lunas atau sedang menunggu verifikasi.
                         </p>
                       )}
 
@@ -1424,7 +1459,7 @@ export default function HomePage() {
                         Menunggu verifikasi: {money(itemTotal(pendingItems))}
                       </span>
                       <span>
-                        Belum dipilih/dibayar: {money(itemTotal(availableItems))}
+                        Belum dibayar: {money(itemTotal(availableItems))}
                       </span>
                     </div>
 
