@@ -911,7 +911,7 @@ export default function HomePage() {
 
           <p className="muted">
             {isAdmin
-              ? "Pantau pembayaran dan kelola komponen IPL perumahan."
+              ? "Monitoring pembayaran dan kelola komponen IPL perumahan."
               : "Pilih komponen IPL yang ingin Anda bayarkan setiap bulan."}
           </p>
         </div>
@@ -983,9 +983,9 @@ export default function HomePage() {
             <div className="section-heading">
               <div>
                 <p className="eyebrow">TAGIHAN BULANAN</p>
-                <h2>Siapkan komponen IPL</h2>
+                <h2>Periode Bulanan IPL</h2>
                 <p className="muted">
-                  Buat empat komponen untuk setiap rumah. Warga bebas memilih komponen yang dibayar.
+                  Pilih periode tagihan IPL.
                 </p>
               </div>
             </div>
