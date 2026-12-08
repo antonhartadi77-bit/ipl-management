@@ -1400,3 +1400,31 @@ input[type="checkbox"] {
     font-size: 11px;
   }
 }
+
+/* Teks putih pada kartu rincian IPL */
+.amount-card {
+  color: #ffffff;
+}
+
+.amount-card .eyebrow {
+  color: #ffffff !important;
+}
+
+.amount-card h2 {
+  color: #ffffff;
+}
+
+.amount-card p:not(.eyebrow) {
+  color: #ffffff !important;
+}
+
+.amount-card .breakdown {
+  color: #ffffff !important;
+  border-top-color: rgba(255, 255, 255, 0.3);
+}
+
+.amount-card .breakdown span,
+.amount-card .breakdown b,
+.amount-card .breakdown strong {
+  color: #ffffff !important;
+}
