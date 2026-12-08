@@ -709,9 +709,11 @@ export default function HomePage() {
     (payment) => payment.status === "pending"
   );
 
-  const totalReceived = verifiedPayments.reduce(
-    (sum, payment) => sum + paymentTotal(payment),
-    0
+  const totalReceived = billItems
+    .filter((item) => item.status === "paid")
+    .reduce(
+      (sum, item) => sum + Number(item.amount || 0),
+      0
   );
 
   const totalPending = billItems
