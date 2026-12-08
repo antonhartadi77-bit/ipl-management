@@ -1,4 +1,3 @@
-
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
@@ -76,6 +75,7 @@ const money = (n: number) =>
 
 const periodLabel = (p: string) => {
   const [y, m] = p.split("-").map(Number);
+
   return new Date(y, m - 1, 1).toLocaleDateString("id-ID", {
     month: "long",
     year: "numeric"
@@ -119,7 +119,8 @@ export default function HomePage() {
   >({});
 
   // PEMBAYARAN MANUAL ADMIN
-  const [manualBillId, setManualBillId] = useState("");
+  const [manualHomeId, setManualHomeId] = useState("");
+  const [manualPeriod, setManualPeriod] = useState("");
   const [manualMethod, setManualMethod] = useState<"transfer" | "cash">("cash");
   const [manualNote, setManualNote] = useState("");
   const [manualSelectedItems, setManualSelectedItems] = useState<string[]>([]);
@@ -210,6 +211,7 @@ export default function HomePage() {
       setBillItems(itemRows);
 
       const itemMap = new Map<string, BillItem[]>();
+
       itemRows.forEach((item) => {
         const current = itemMap.get(item.bill_id) || [];
         current.push(item);
@@ -245,7 +247,10 @@ export default function HomePage() {
       setPayments(paymentsWithProof);
     } catch (error: any) {
       console.error("Gagal memuat data:", error);
-      setNotice("Gagal memuat data: " + (error?.message || "Silakan coba kembali."));
+      setNotice(
+        "Gagal memuat data: " +
+          (error?.message || "Silakan coba kembali.")
+      );
     } finally {
       setLoading(false);
     }
@@ -383,6 +388,7 @@ export default function HomePage() {
   function toggleResidentItem(billId: string, itemId: string) {
     setResidentSelections((previous) => {
       const selected = previous[billId] || [];
+
       const next = selected.includes(itemId)
         ? selected.filter((id) => id !== itemId)
         : [...selected, itemId];
@@ -500,13 +506,18 @@ export default function HomePage() {
     setNotice("");
 
     try {
-      const { error } = await client
+      const { data, error } = await client
         .from("payments")
         .update({ status: "verified" })
         .eq("id", payment.id)
-        .eq("status", "pending");
+        .eq("status", "pending")
+        .select("id");
 
       if (error) throw error;
+
+      if (!data?.length) {
+        throw new Error("Pembayaran sudah diproses sebelumnya.");
+      }
 
       setNotice("Pembayaran berhasil diverifikasi.");
       await loadData();
@@ -526,15 +537,23 @@ export default function HomePage() {
     setNotice("");
 
     try {
-      const { error } = await client
+      const { data, error } = await client
         .from("payments")
         .update({ status: "rejected" })
         .eq("id", payment.id)
-        .eq("status", "pending");
+        .eq("status", "pending")
+        .select("id");
 
       if (error) throw error;
 
-      setNotice("Pembayaran ditolak. Komponen yang dipilih kembali tersedia untuk dibayar.");
+      if (!data?.length) {
+        throw new Error("Pembayaran sudah diproses sebelumnya.");
+      }
+
+      setNotice(
+        "Pembayaran ditolak. Komponen yang dipilih kembali tersedia untuk dibayar."
+      );
+
       await loadData();
     } catch (error: any) {
       setNotice("Gagal menolak pembayaran: " + error.message);
@@ -543,12 +562,25 @@ export default function HomePage() {
     }
   }
 
-  // PILIH TAGIHAN UNTUK PEMBAYARAN MANUAL
-  const manualBill = bills.find((bill) => bill.id === manualBillId);
+  // PILIH TAGIHAN MANUAL ADMIN BERDASARKAN RUMAH + PERIODE
+  const manualBill = bills.find(
+    (bill) =>
+      bill.home_id === manualHomeId &&
+      bill.period === manualPeriod
+  );
+
+  const manualBillId = manualBill?.id || "";
 
   const manualAvailableItems = billItems.filter(
-    (item) => item.bill_id === manualBillId && item.status === "unpaid"
+    (item) =>
+      item.bill_id === manualBillId &&
+      item.status === "unpaid"
   );
+
+  // DAFTAR PERIODE YANG SUDAH MEMILIKI TAGIHAN
+  const availablePeriods = Array.from(
+    new Set(bills.map((bill) => bill.period))
+  ).sort((a, b) => b.localeCompare(a));
 
   function toggleManualItem(itemId: string) {
     setManualSelectedItems((previous) =>
@@ -564,7 +596,7 @@ export default function HomePage() {
 
     const client = supabase;
 
-    if (!client || !manualBillId) {
+    if (!client || !manualBill) {
       setNotice("Pilih rumah dan periode tagihan terlebih dahulu.");
       return;
     }
@@ -579,7 +611,7 @@ export default function HomePage() {
 
     try {
       const { error } = await client.rpc("record_admin_ipl_payment", {
-        p_bill_id: manualBillId,
+        p_bill_id: manualBill.id,
         p_payment_method: manualMethod,
         p_note: manualNote.trim() || null,
         p_bill_item_ids: manualSelectedItems
@@ -589,7 +621,8 @@ export default function HomePage() {
 
       setNotice("Pembayaran manual berhasil dicatat dan diverifikasi.");
 
-      setManualBillId("");
+      setManualHomeId("");
+      setManualPeriod("");
       setManualMethod("cash");
       setManualNote("");
       setManualSelectedItems([]);
@@ -945,89 +978,96 @@ export default function HomePage() {
                 <p className="eyebrow">PEMBAYARAN WARGA</p>
                 <h2>Catat pembayaran manual</h2>
                 <p className="muted">
-                  Pilih komponen yang sudah dibayar warga secara langsung kepada admin.
+                  Pilih rumah dan periode secara terpisah, lalu pilih komponen yang sudah dibayar warga secara langsung kepada admin.
                 </p>
               </div>
             </div>
 
             <form className="stack compact" onSubmit={recordManualPayment}>
+              {/* DROPDOWN RUMAH */}
               <label>
-                Pilih rumah dan periode
+                Pilih rumah
                 <select
                   required
-                  value={manualBillId}
+                  value={manualHomeId}
                   onChange={(e) => {
-                    setManualBillId(e.target.value);
+                    setManualHomeId(e.target.value);
                     setManualSelectedItems([]);
                   }}
                 >
-                  <option value="">-- Pilih rumah / periode --</option>
-                  {bills
-                    .filter((bill) =>
-                      billItems.some(
-                        (item) =>
-                          item.bill_id === bill.id &&
-                          item.status === "unpaid"
-                      )
-                    )
-                    .map((bill) => {
-                      const home = homes.find(
-                        (h) => h.id === bill.home_id
-                      );
-                      const remaining = billItems
-                        .filter(
-                          (item) =>
-                            item.bill_id === bill.id &&
-                            item.status === "unpaid"
-                        )
-                        .reduce((sum, item) => sum + item.amount, 0);
-
-                      return (
-                        <option key={bill.id} value={bill.id}>
-                          {home?.house_number || "Rumah"} -{" "}
-                          {home?.resident_name || "Tanpa nama"} -{" "}
-                          {periodLabel(bill.period)} - Sisa komponen{" "}
-                          {money(remaining)}
-                        </option>
-                      );
-                    })}
+                  <option value="">-- Pilih rumah --</option>
+                  {homes.map((home) => (
+                    <option key={home.id} value={home.id}>
+                      {home.house_number} - {home.resident_name}
+                    </option>
+                  ))}
                 </select>
               </label>
 
-              {manualBillId && (
-                <div className="component-picker">
-                  <b>Pilih komponen yang dibayar</b>
-                  {manualAvailableItems.map((item) => (
-                    <label className="component-option" key={item.id}>
-                      <input
-                        type="checkbox"
-                        checked={manualSelectedItems.includes(item.id)}
-                        onChange={() => toggleManualItem(item.id)}
-                      />
-                      <span>{item.component_name}</span>
-                      <b>{money(item.amount)}</b>
-                    </label>
+              {/* DROPDOWN PERIODE */}
+              <label>
+                Pilih periode
+                <select
+                  required
+                  value={manualPeriod}
+                  onChange={(e) => {
+                    setManualPeriod(e.target.value);
+                    setManualSelectedItems([]);
+                  }}
+                >
+                  <option value="">-- Pilih periode --</option>
+                  {availablePeriods.map((p) => (
+                    <option key={p} value={p}>
+                      {periodLabel(p)}
+                    </option>
                   ))}
+                </select>
+              </label>
 
-                  {manualAvailableItems.length === 0 && (
+              {/* KOMPONEN MUNCUL SETELAH RUMAH + PERIODE DIPILIH */}
+              {manualHomeId && manualPeriod && (
+                <>
+                  {!manualBill ? (
                     <p className="muted">
-                      Tidak ada komponen yang tersedia untuk tagihan ini.
+                      Tagihan untuk rumah dan periode tersebut belum tersedia. Silakan buat tagihan terlebih dahulu.
                     </p>
-                  )}
+                  ) : (
+                    <div className="component-picker">
+                      <b>Pilih komponen yang dibayar</b>
 
-                  <div className="selected-total">
-                    Total dicatat:{" "}
-                    <b>
-                      {money(
-                        manualAvailableItems
-                          .filter((item) =>
-                            manualSelectedItems.includes(item.id)
-                          )
-                          .reduce((sum, item) => sum + item.amount, 0)
+                      {manualAvailableItems.map((item) => (
+                        <label className="component-option" key={item.id}>
+                          <input
+                            type="checkbox"
+                            checked={manualSelectedItems.includes(item.id)}
+                            onChange={() => toggleManualItem(item.id)}
+                          />
+                          <span>{item.component_name}</span>
+                          <b>{money(item.amount)}</b>
+                        </label>
+                      ))}
+
+                      {manualAvailableItems.length === 0 && (
+                        <p className="muted">
+                          Tidak ada komponen yang tersedia untuk tagihan ini. Semua komponen mungkin sudah lunas atau sedang menunggu verifikasi.
+                        </p>
                       )}
-                    </b>
-                  </div>
-                </div>
+
+                      <div className="selected-total">
+                        Total dicatat:{" "}
+                        <b>
+                          {money(
+                            manualAvailableItems
+                              .filter((item) =>
+                                manualSelectedItems.includes(item.id)
+                              )
+                              .reduce((sum, item) => sum + item.amount, 0)
+                          )}
+                        </b>
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
 
               <label>
@@ -1059,7 +1099,7 @@ export default function HomePage() {
                 type="submit"
                 disabled={
                   loading ||
-                  !manualBillId ||
+                  !manualBill ||
                   manualSelectedItems.length === 0
                 }
               >
@@ -1105,6 +1145,7 @@ export default function HomePage() {
                         .join(", ") || "Pembayaran lama"}
                     </span>
                   </div>
+
                   <div style={{ textAlign: "right" }}>
                     <b>
                       {payment.payment_items?.length
@@ -1240,6 +1281,7 @@ export default function HomePage() {
                         >
                           Verifikasi
                         </button>
+
                         <button
                           className="reject"
                           disabled={loading}
