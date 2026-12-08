@@ -308,7 +308,7 @@ export default function HomePage() {
         setNotice(
           error
             ? error.message
-            : "Pendaftaran berhasil. Jika konfirmasi email aktif, cek email untuk verifikasi. Admin perlu menghubungkan akun ke nomor rumah."
+            : "Pendaftaran berhasil. Cek email untuk verifikasi, periksa di inbox/spam. Segera Hubungi Pengurus karena akun perlu di hubungkan ke nomor rumah."
         );
       } else {
         const { error } = await client.auth.signInWithPassword({
@@ -1429,7 +1429,7 @@ export default function HomePage() {
                 <p className="eyebrow">TAGIHAN SAYA</p>
                 <h2>Pilih komponen pembayaran</h2>
                 <p className="muted">
-                  Komponen yang tidak dipilih tidak menjadi tunggakan.
+                  Warga yang sudah menempati wajib memilih semua komponen IPL.
                 </p>
               </div>
             </div>
