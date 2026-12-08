@@ -92,6 +92,13 @@ const paymentTotal = (payment: Payment) =>
     0
   );
 
+const getCurrentPeriod = () => {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  return `${year}-${month}`;
+};
+
 export default function HomePage() {
   const [session, setSession] = useState<any>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -109,9 +116,7 @@ export default function HomePage() {
   const [newHouse, setNewHouse] = useState("");
   const [newResident, setNewResident] = useState("");
 
-  const [period, setPeriod] = useState(
-    new Date().toISOString().slice(0, 7)
-  );
+  const [period, setPeriod] = useState(getCurrentPeriod);
 
   const [transferRef, setTransferRef] = useState<Record<string, string>>({});
   const [paymentFiles, setPaymentFiles] = useState<Record<string, File | null>>({});
@@ -166,7 +171,6 @@ export default function HomePage() {
     setLoading(true);
 
     try {
-      // Ambil profil, rumah, tagihan, dan pembayaran
       const [
         { data: p, error: profileError },
         { data: h, error: homesError },
@@ -202,8 +206,7 @@ export default function HomePage() {
 
       const billRows = (b || []) as Bill[];
 
-      // Ambil rincian komponen melalui RPC.
-      // RPC get_ipl_bill_items mengembalikan data komponen untuk satu tagihan.
+      // AMBIL RINCIAN KOMPONEN MELALUI RPC
       const itemResults = await Promise.all(
         billRows.map(async (bill) => {
           const { data, error } = await client.rpc(
@@ -215,8 +218,6 @@ export default function HomePage() {
 
           if (error) throw error;
 
-          // RPC tidak mengembalikan bill_id dan paid_at,
-          // jadi keduanya dilengkapi di sisi aplikasi.
           return (data || []).map((item: any) => ({
             ...item,
             bill_id: bill.id,
@@ -231,7 +232,7 @@ export default function HomePage() {
       setHomes((h || []) as Home[]);
       setBillItems(itemRows);
 
-      // Hubungkan komponen ke tagihan masing-masing
+      // HUBUNGKAN KOMPONEN KE TAGIHAN
       const itemMap = new Map<string, BillItem[]>();
 
       itemRows.forEach((item) => {
@@ -247,7 +248,7 @@ export default function HomePage() {
 
       setBills(billsWithItems);
 
-      // Buat URL sementara untuk bukti pembayaran
+      // BUAT URL SEMENTARA BUKTI PEMBAYARAN
       const paymentRows = (pay || []) as Payment[];
 
       const paymentsWithProof = await Promise.all(
@@ -329,19 +330,34 @@ export default function HomePage() {
     const client = supabase;
     if (!client) return;
 
-    const { error } = await client.from("homes").insert({
-      house_number: newHouse.trim().toUpperCase(),
-      resident_name: newResident.trim()
-    });
+    const houseNumber = newHouse.trim().toUpperCase();
+    const residentName = newResident.trim();
 
-    setNotice(
-      error ? error.message : "Data rumah berhasil ditambahkan."
-    );
+    if (!houseNumber || !residentName) {
+      setNotice("Nomor rumah dan nama warga wajib diisi.");
+      return;
+    }
 
-    if (!error) {
+    setLoading(true);
+    setNotice("");
+
+    try {
+      const { error } = await client.from("homes").insert({
+        house_number: houseNumber,
+        resident_name: residentName
+      });
+
+      if (error) throw error;
+
+      setNotice("Data rumah berhasil ditambahkan.");
       setNewHouse("");
       setNewResident("");
+
       await loadData();
+    } catch (error: any) {
+      setNotice("Gagal menambahkan rumah: " + error.message);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -364,7 +380,6 @@ export default function HomePage() {
     setNotice("");
 
     try {
-      // RPC ini membuat tagihan sekaligus empat komponen IPL
       const results = await Promise.all(
         homes.map((home) =>
           client.rpc("create_single_ipl_bill", {
@@ -404,7 +419,7 @@ export default function HomePage() {
     });
   }
 
-  // WARGA MENGIRIM PEMBAYARAN KOMPONEN
+  // WARGA MENGIRIM PEMBAYARAN
   async function submitTransfer(bill: Bill) {
     const client = supabase;
     if (!client || !session?.user) return;
@@ -513,8 +528,6 @@ export default function HomePage() {
 
       setNotice("Konfirmasi pembayaran gagal: " + error.message);
 
-      // Jika upload berhasil tetapi RPC gagal, file tidak dihapus otomatis.
-      // File tersebut tidak akan tercatat sebagai pembayaran.
       if (uploadedPath) {
         console.warn("File bukti yang belum terhubung:", uploadedPath);
       }
@@ -588,7 +601,7 @@ export default function HomePage() {
     }
   }
 
-  // TAGIHAN MANUAL ADMIN BERDASARKAN RUMAH + PERIODE
+  // TAGIHAN MANUAL ADMIN
   const manualBill = bills.find(
     (bill) =>
       bill.home_id === manualHomeId &&
@@ -603,7 +616,6 @@ export default function HomePage() {
       item.status === "unpaid"
   );
 
-  // PERIODE HANYA MENAMPILKAN TAGIHAN DARI RUMAH YANG DIPILIH
   const availablePeriods = Array.from(
     new Set(
       bills
@@ -1232,7 +1244,9 @@ export default function HomePage() {
                   />
                 </label>
 
-                <button className="secondary">+ Tambah rumah</button>
+                <button className="secondary" disabled={loading}>
+                  + Tambah rumah
+                </button>
               </form>
 
               <div className="simple-list">
