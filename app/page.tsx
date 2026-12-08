@@ -43,7 +43,7 @@ type PaymentItem = {
   payment_id: string;
   bill_item_id: string;
   amount: number;
-  bill_items?: BillItem;
+  bill_items?: BillItem | null;
 };
 
 type Payment = {
@@ -72,7 +72,7 @@ const money = (n: number) =>
     style: "currency",
     currency: "IDR",
     maximumFractionDigits: 0
-  }).format(n);
+  }).format(Number(n || 0));
 
 const periodLabel = (p: string) => {
   const [y, m] = p.split("-").map(Number);
@@ -124,7 +124,6 @@ export default function HomePage() {
     Record<string, string[]>
   >({});
 
-  // PEMBAYARAN MANUAL ADMIN
   const [manualHomeId, setManualHomeId] = useState("");
   const [manualPeriod, setManualPeriod] = useState("");
   const [manualMethod, setManualMethod] = useState<"transfer" | "cash">("cash");
@@ -164,7 +163,6 @@ export default function HomePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session]);
 
-  // LOAD DATA
   async function loadData() {
     const client = supabase;
     if (!client || !session?.user) return;
@@ -173,10 +171,10 @@ export default function HomePage() {
 
     try {
       const [
-        { data: p, error: profileError },
-        { data: h, error: homesError },
-        { data: b, error: billsError },
-        { data: pay, error: paymentsError }
+        { data: profileData, error: profileError },
+        { data: homesData, error: homesError },
+        { data: billsData, error: billsError },
+        { data: paymentsData, error: paymentsError }
       ] = await Promise.all([
         client
           .from("profiles")
@@ -194,7 +192,6 @@ export default function HomePage() {
           .select("*, homes(*)")
           .order("period", { ascending: false }),
 
-        // Ambil data pembayaran tanpa nested payment_items.
         client
           .from("payments")
           .select("*, bills(*, homes(*))")
@@ -206,17 +203,15 @@ export default function HomePage() {
       if (billsError) throw billsError;
       if (paymentsError) throw paymentsError;
 
-      const billRows = (b || []) as Bill[];
-      const paymentRows = (pay || []) as Payment[];
+      const billRows = (billsData || []) as Bill[];
+      const paymentRows = (paymentsData || []) as Payment[];
 
-      // AMBIL RINCIAN KOMPONEN SETIAP TAGIHAN MELALUI RPC
+      // Ambil semua rincian komponen tagihan melalui RPC.
       const itemResults = await Promise.all(
         billRows.map(async (bill) => {
           const { data, error } = await client.rpc(
             "get_ipl_bill_items",
-            {
-              p_bill_id: bill.id
-            }
+            { p_bill_id: bill.id }
           );
 
           if (error) throw error;
@@ -224,80 +219,73 @@ export default function HomePage() {
           return (data || []).map((item: any) => ({
             ...item,
             bill_id: bill.id,
-            paid_at: null
+            paid_at: item.paid_at || null
           })) as BillItem[];
         })
       );
 
       const itemRows = itemResults.flat();
 
-      // BUAT PETA KOMPONEN BERDASARKAN ID
+      // Peta bill_items berdasarkan ID.
       const itemMap = new Map<string, BillItem[]>();
       const itemById = new Map<string, BillItem>();
 
       itemRows.forEach((item) => {
         const current = itemMap.get(item.bill_id) || [];
-
         current.push(item);
         itemMap.set(item.bill_id, current);
-
         itemById.set(item.id, item);
       });
 
-      // HUBUNGKAN KOMPONEN KE TAGIHAN
+      // Hubungkan komponen ke tagihan.
       const billsWithItems = billRows.map((bill) => ({
         ...bill,
         bill_items: itemMap.get(bill.id) || []
       }));
 
-      // AMBIL PAYMENT_ITEMS SECARA TERPISAH
+      // Ambil payment_items secara terpisah.
       let paymentItemRows: PaymentItem[] = [];
 
       if (paymentRows.length > 0) {
         const paymentIds = paymentRows.map((payment) => payment.id);
 
-        const { data: paymentItemsData, error: paymentItemsError } =
-          await client
-            .from("payment_items")
-            .select("*")
-            .in("payment_id", paymentIds);
+        const { data, error } = await client
+          .from("payment_items")
+          .select("id, payment_id, bill_item_id, amount")
+          .in("payment_id", paymentIds);
 
-        if (paymentItemsError) throw paymentItemsError;
+        if (error) throw error;
 
-        paymentItemRows = (paymentItemsData || []) as PaymentItem[];
+        paymentItemRows = (data || []) as PaymentItem[];
       }
 
-      // HUBUNGKAN PAYMENT_ITEMS DENGAN BILL_ITEMS
+      // Hubungkan payment_items dengan bill_items berdasarkan ID.
       const paymentItemMap = new Map<string, PaymentItem[]>();
 
       paymentItemRows.forEach((paymentItem) => {
-        const billItem = itemById.get(paymentItem.bill_item_id);
+        const matchingBillItem = itemById.get(paymentItem.bill_item_id);
 
-        const current =
-          paymentItemMap.get(paymentItem.payment_id) || [];
+        const current = paymentItemMap.get(paymentItem.payment_id) || [];
 
         current.push({
           ...paymentItem,
-          bill_items: billItem
+          bill_items: matchingBillItem || null
         });
 
         paymentItemMap.set(paymentItem.payment_id, current);
       });
 
-      // GABUNGKAN PAYMENT DENGAN RINCIAN KOMPONEN
-      const paymentsWithItems = paymentRows.map((payment) => ({
+      // Gabungkan payment dengan rincian komponen.
+      const paymentsWithItems: Payment[] = paymentRows.map((payment) => ({
         ...payment,
         payment_items: paymentItemMap.get(payment.id) || []
       }));
 
-      // BUAT URL SEMENTARA BUKTI PEMBAYARAN
+      // Buat URL sementara untuk bukti pembayaran.
       const paymentsWithProof = await Promise.all(
         paymentsWithItems.map(async (payment) => {
           if (!payment.proof_path) {
-            return {
-              ...payment,
-              proof_url: null
-            };
+            return { ...payment, proof_url: null };
           }
 
           const { data, error } = await client.storage
@@ -305,7 +293,11 @@ export default function HomePage() {
             .createSignedUrl(payment.proof_path, 600);
 
           if (error) {
-            console.error("Gagal membuat URL bukti:", error);
+            console.error(
+              "Gagal membuat URL bukti pembayaran:",
+              payment.id,
+              error
+            );
           }
 
           return {
@@ -315,15 +307,30 @@ export default function HomePage() {
         })
       );
 
-      setProfile(p as Profile);
-      setHomes((h || []) as Home[]);
+      setProfile(profileData as Profile);
+      setHomes((homesData || []) as Home[]);
       setBillItems(itemRows);
       setBills(billsWithItems);
       setPayments(paymentsWithProof);
 
+      // Deteksi jika payment_items tidak bisa dibaca.
+      const pendingWithoutDetails = paymentsWithProof.filter(
+        (payment) =>
+          payment.status === "pending" &&
+          (!payment.payment_items || payment.payment_items.length === 0)
+      );
+
+      if (
+        profileData?.role === "admin" &&
+        pendingWithoutDetails.length > 0
+      ) {
+        console.warn(
+          "Ada pembayaran pending tanpa rincian payment_items. Periksa kebijakan SELECT RLS tabel payment_items.",
+          pendingWithoutDetails.map((payment) => payment.id)
+        );
+      }
     } catch (error: any) {
       console.error("Gagal memuat data:", error);
-
       setNotice(
         "Gagal memuat data: " +
           (error?.message || "Silakan coba kembali.")
@@ -356,7 +363,7 @@ export default function HomePage() {
         setNotice(
           error
             ? error.message
-            : "Pendaftaran berhasil. Cek email untuk verifikasi, periksa di inbox/spam. Segera hubungi pengurus karena akun perlu dihubungkan ke nomor rumah."
+            : "Pendaftaran berhasil. Cek email untuk verifikasi. Hubungi admin agar akun dihubungkan ke nomor rumah."
         );
       } else {
         const { error } = await client.auth.signInWithPassword({
@@ -409,7 +416,7 @@ export default function HomePage() {
     }
   }
 
-  // BUAT TAGIHAN MENGGUNAKAN RPC
+  // BUAT TAGIHAN
   async function generateBills() {
     const client = supabase;
     if (!client) return;
@@ -438,7 +445,6 @@ export default function HomePage() {
       );
 
       const failed = results.find((result) => result.error);
-
       if (failed?.error) throw failed.error;
 
       setNotice(
@@ -454,7 +460,7 @@ export default function HomePage() {
     }
   }
 
-  // KOMPONEN WARGA YANG DIPILIH
+  // PILIH KOMPONEN WARGA
   function toggleResidentItem(billId: string, itemId: string) {
     setResidentSelections((previous) => {
       const selected = previous[billId] || [];
@@ -485,7 +491,7 @@ export default function HomePage() {
     );
 
     if (!validSelectedIds.length) {
-      setNotice("Pilih minimal satu komponen IPL yang masih belum dibayar.");
+      setNotice("Pilih minimal satu komponen IPL yang belum dibayar.");
       return;
     }
 
@@ -573,7 +579,6 @@ export default function HomePage() {
       await loadData();
     } catch (error: any) {
       console.error(error);
-
       setNotice("Konfirmasi pembayaran gagal: " + error.message);
 
       if (uploadedPath) {
@@ -759,10 +764,7 @@ export default function HomePage() {
 
   const totalReceived = billItems
     .filter((item) => item.status === "paid")
-    .reduce(
-      (sum, item) => sum + Number(item.amount || 0),
-      0
-    );
+    .reduce((sum, item) => sum + Number(item.amount || 0), 0);
 
   const totalPending = billItems
     .filter((item) => item.status === "pending")
@@ -915,7 +917,6 @@ export default function HomePage() {
 
   return (
     <main className="shell">
-      {/* HEADER */}
       <header className="topbar">
         <div className="brand">
           <img
@@ -945,7 +946,6 @@ export default function HomePage() {
         </div>
       </header>
 
-      {/* WELCOME */}
       <section className="welcome">
         <div>
           <p className="eyebrow">
@@ -974,7 +974,6 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* DASHBOARD ADMIN */}
       {isAdmin ? (
         <>
           <section className="stats-grid">
@@ -1032,9 +1031,7 @@ export default function HomePage() {
               <div>
                 <p className="eyebrow">TAGIHAN BULANAN</p>
                 <h2>Periode Bulanan IPL</h2>
-                <p className="muted">
-                  Pilih periode tagihan IPL.
-                </p>
+                <p className="muted">Pilih periode tagihan IPL.</p>
               </div>
             </div>
 
@@ -1076,7 +1073,7 @@ export default function HomePage() {
                 <p className="eyebrow">PEMBAYARAN WARGA</p>
                 <h2>Catat pembayaran manual</h2>
                 <p className="muted">
-                  Pilih rumah dan periode, lalu pilih komponen yang sudah dibayar warga secara langsung kepada admin.
+                  Pilih rumah, periode, dan komponen yang sudah dibayar warga.
                 </p>
               </div>
             </div>
@@ -1126,7 +1123,8 @@ export default function HomePage() {
                 <>
                   {!manualBill ? (
                     <p className="muted">
-                      Tagihan untuk rumah dan periode tersebut belum tersedia. Silakan buat tagihan terlebih dahulu.
+                      Tagihan untuk rumah dan periode tersebut belum tersedia.
+                      Silakan buat tagihan terlebih dahulu.
                     </p>
                   ) : (
                     <div className="component-picker">
@@ -1146,7 +1144,8 @@ export default function HomePage() {
 
                       {manualAvailableItems.length === 0 && (
                         <p className="muted">
-                          Tidak ada komponen yang tersedia. Semua komponen mungkin sudah lunas atau sedang menunggu verifikasi.
+                          Tidak ada komponen yang tersedia. Semua komponen
+                          mungkin sudah lunas atau menunggu verifikasi.
                         </p>
                       )}
 
@@ -1158,7 +1157,10 @@ export default function HomePage() {
                               .filter((item) =>
                                 manualSelectedItems.includes(item.id)
                               )
-                              .reduce((sum, item) => sum + item.amount, 0)
+                              .reduce(
+                                (sum, item) => sum + Number(item.amount || 0),
+                                0
+                              )
                           )}
                         </b>
                       </div>
@@ -1187,7 +1189,7 @@ export default function HomePage() {
                 <input
                   value={manualNote}
                   onChange={(e) => setManualNote(e.target.value)}
-                  placeholder="Contoh: BELUM MENEMPATI"
+                  placeholder="Contoh: Pembayaran langsung ke admin"
                 />
               </label>
 
@@ -1324,106 +1326,122 @@ export default function HomePage() {
               </div>
 
               <div className="simple-list">
-                {pendingPayments.map((payment) => (
-                  <div className="payment-row" key={payment.id}>
-                    <div>
-                      <b>
-                        {payment.bills?.homes?.house_number || "Rumah"} ·{" "}
-                        {payment.bills?.homes?.resident_name || "Warga"}
-                      </b>
+                {pendingPayments.map((payment) => {
+                  const paymentItems = payment.payment_items || [];
+                  const hasDetails = paymentItems.length > 0;
 
-                      <span>
-                        Periode:{" "}
-                        {payment.bills?.period
-                          ? periodLabel(payment.bills.period)
-                          : "Tagihan IPL"}
-                      </span>
+                  return (
+                    <div className="payment-row" key={payment.id}>
+                      <div>
+                        <b>
+                          {payment.bills?.homes?.house_number || "Rumah"} ·{" "}
+                          {payment.bills?.homes?.resident_name || "Warga"}
+                        </b>
 
-                      <div style={{ marginTop: "10px", marginBottom: "10px" }}>
-                        <b>Rincian komponen pembayaran:</b>
+                        <span>
+                          Periode:{" "}
+                          {payment.bills?.period
+                            ? periodLabel(payment.bills.period)
+                            : "Tagihan IPL"}
+                        </span>
 
-                        {(payment.payment_items || []).length > 0 ? (
-                          <div style={{ marginTop: "8px" }}>
-                            {payment.payment_items!.map((item) => (
+                        <div
+                          style={{
+                            marginTop: "10px",
+                            marginBottom: "10px"
+                          }}
+                        >
+                          <b>Rincian komponen pembayaran:</b>
+
+                          {hasDetails ? (
+                            <div style={{ marginTop: "8px" }}>
+                              {paymentItems.map((item) => (
+                                <div
+                                  key={item.id}
+                                  style={{
+                                    display: "flex",
+                                    justifyContent: "space-between",
+                                    gap: "12px",
+                                    padding: "5px 0"
+                                  }}
+                                >
+                                  <span>
+                                    {item.bill_items?.component_name ||
+                                      "Komponen IPL"}
+                                  </span>
+
+                                  <b>{money(Number(item.amount || 0))}</b>
+                                </div>
+                              ))}
+
                               <div
-                                key={item.id}
                                 style={{
                                   display: "flex",
                                   justifyContent: "space-between",
                                   gap: "12px",
-                                  padding: "5px 0"
+                                  borderTop: "1px solid #ddd",
+                                  paddingTop: "9px",
+                                  marginTop: "5px"
                                 }}
                               >
-                                <span>
-                                  {item.bill_items?.component_name ||
-                                    "Komponen IPL"}
-                                </span>
-
-                                <b>{money(Number(item.amount || 0))}</b>
+                                <b>Total pembayaran</b>
+                                <b>{money(paymentTotal(payment))}</b>
                               </div>
-                            ))}
-
-                            <div
-                              style={{
-                                display: "flex",
-                                justifyContent: "space-between",
-                                gap: "12px",
-                                borderTop: "1px solid #ddd",
-                                paddingTop: "9px",
-                                marginTop: "5px"
-                              }}
-                            >
-                              <b>Total pembayaran</b>
-                              <b>{money(paymentTotal(payment))}</b>
                             </div>
-                          </div>
-                        ) : (
-                          <span style={{ color: "#b45309" }}>
-                            Rincian pembayaran belum terbaca.
-                          </span>
+                          ) : (
+                            <div style={{ marginTop: "6px" }}>
+                              <span style={{ color: "#b45309" }}>
+                                Rincian payment_items tidak terbaca.
+                              </span>
+                              <p className="muted" style={{ fontSize: "12px" }}>
+                                Periksa izin SELECT tabel payment_items untuk
+                                akun admin di Supabase.
+                              </p>
+                            </div>
+                          )}
+                        </div>
+
+                        <span>
+                          Referensi: {payment.transfer_reference}
+                        </span>
+
+                        {payment.proof_url && (
+                          <a
+                            href={payment.proof_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{
+                              display: "inline-block",
+                              marginTop: "8px",
+                              color: "#176B48",
+                              fontWeight: 600
+                            }}
+                          >
+                            Lihat Bukti Pembayaran ↗
+                          </a>
                         )}
-                      </div>
 
-                      <span>
-                        Referensi: {payment.transfer_reference}
-                      </span>
+                        <div className="actions">
+                          <button
+                            className="approve"
+                            disabled={loading}
+                            onClick={() => verifyPayment(payment)}
+                          >
+                            Verifikasi
+                          </button>
 
-                      {payment.proof_url && (
-                        <a
-                          href={payment.proof_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{
-                            display: "inline-block",
-                            marginTop: "8px",
-                            color: "#176B48",
-                            fontWeight: 600
-                          }}
-                        >
-                          Lihat Bukti Pembayaran ↗
-                        </a>
-                      )}
-
-                      <div className="actions">
-                        <button
-                          className="approve"
-                          disabled={loading}
-                          onClick={() => verifyPayment(payment)}
-                        >
-                          Verifikasi
-                        </button>
-
-                        <button
-                          className="reject"
-                          disabled={loading}
-                          onClick={() => rejectPayment(payment)}
-                        >
-                          Tolak
-                        </button>
+                          <button
+                            className="reject"
+                            disabled={loading}
+                            onClick={() => rejectPayment(payment)}
+                          >
+                            Tolak
+                          </button>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
 
                 {pendingPayments.length === 0 && (
                   <p className="muted empty">
@@ -1509,7 +1527,7 @@ export default function HomePage() {
                 <p className="eyebrow">TAGIHAN SAYA</p>
                 <h2>Pilih komponen pembayaran</h2>
                 <p className="muted">
-                  Warga yang sudah menempati wajib memilih semua komponen IPL.
+                  Pilih komponen IPL yang ingin dibayarkan.
                 </p>
               </div>
             </div>
@@ -1542,7 +1560,10 @@ export default function HomePage() {
 
                 const selectedTotal = availableItems
                   .filter((item) => selectedIds.includes(item.id))
-                  .reduce((sum, item) => sum + item.amount, 0);
+                  .reduce(
+                    (sum, item) => sum + Number(item.amount || 0),
+                    0
+                  );
 
                 return (
                   <div className="pay-box" key={bill.id}>
@@ -1577,7 +1598,10 @@ export default function HomePage() {
                       ))}
 
                       {pendingItems.map((item) => (
-                        <div className="component-option disabled" key={item.id}>
+                        <div
+                          className="component-option disabled"
+                          key={item.id}
+                        >
                           <span>{item.component_name}</span>
                           <span className="status pending">
                             Menunggu verifikasi
@@ -1587,7 +1611,10 @@ export default function HomePage() {
                       ))}
 
                       {paidItems.map((item) => (
-                        <div className="component-option disabled" key={item.id}>
+                        <div
+                          className="component-option disabled"
+                          key={item.id}
+                        >
                           <span>{item.component_name}</span>
                           <span className="status paid">Lunas</span>
                           <b>{money(item.amount)}</b>
