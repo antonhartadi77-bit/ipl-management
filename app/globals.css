@@ -1251,3 +1251,152 @@ input[type="checkbox"] {
     font-size: 22px;
   }
 }
+
+
+/* =====================================
+   CLUSTER CELESTA - DASHBOARD HEADER
+   ===================================== */
+
+.topbar {
+  min-height: 96px;
+  padding: 16px 24px;
+  background: linear-gradient(110deg, #07569a 0%, #0868b7 100%);
+  border: 1px solid rgba(255, 255, 255, .16);
+  border-radius: 20px;
+  box-shadow: 0 8px 24px rgba(5, 64, 116, .12);
+}
+
+.brand {
+  gap: 15px;
+}
+
+.brand-logo {
+  display: block;
+  flex: 0 0 auto;
+  width: 58px;
+  height: 58px;
+  padding: 0;
+  object-fit: contain;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.brand-info {
+  min-width: 0;
+}
+
+.brand-info strong {
+  display: block;
+  color: #fff;
+  font-family: Manrope, sans-serif;
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: -.2px;
+}
+
+.brand-info span {
+  display: block;
+  margin-top: 5px;
+  color: rgba(235, 245, 255, .78);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.user-area {
+  gap: 12px;
+}
+
+.topbar .role-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 8px 14px;
+  border: 1px solid rgba(255, 255, 255, .25);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .14);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .1em;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08);
+}
+
+.topbar .role-pill.admin {
+  background: rgba(255, 255, 255, .2);
+}
+
+.topbar .role-pill.resident {
+  background: rgba(255, 255, 255, .14);
+}
+
+.logout-button {
+  min-width: 96px;
+  min-height: 44px;
+  padding: 10px 19px;
+  border: 1px solid rgba(255, 255, 255, .42);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .08);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 800;
+  transition: background .18s ease, border-color .18s ease, transform .15s ease;
+}
+
+.logout-button:hover {
+  border-color: rgba(255, 255, 255, .75);
+  background: rgba(255, 255, 255, .18);
+}
+
+.logout-button:focus-visible {
+  outline: 3px solid rgba(255, 255, 255, .45);
+  outline-offset: 3px;
+}
+
+@media (max-width: 520px) {
+  .topbar {
+    min-height: 76px;
+    padding: 11px 12px;
+    border-radius: 15px;
+  }
+
+  .brand {
+    gap: 9px;
+  }
+
+  .brand-logo {
+    width: 45px;
+    height: 45px;
+  }
+
+  .brand-info strong {
+    font-size: 13px;
+  }
+
+  .brand-info span {
+    max-width: 145px;
+    font-size: 9px;
+  }
+
+  .user-area {
+    gap: 6px;
+  }
+
+  .topbar .role-pill {
+    min-height: 29px;
+    padding: 6px 9px;
+    font-size: 9px;
+  }
+
+  .logout-button {
+    min-width: auto;
+    min-height: 36px;
+    padding: 8px 10px;
+    border-radius: 9px;
+    font-size: 11px;
+  }
+}
