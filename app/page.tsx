@@ -1535,7 +1535,7 @@ return (
             </div>
 
             <div className="simple-list">
-              {verifiedPayments.slice(0, 20).map((payment) => (
+              {verifiedPayments.slice(0, 5).map((payment) => (
                 <div className="list-row" key={payment.id}>
                   <div>
                     <b>
