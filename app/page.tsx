@@ -109,6 +109,7 @@ export default function HomePage() {
   const [isSignup, setIsSignup] = useState(false);
 
   const [homes, setHomes] = useState<Home[]>([]);
+  const [homePage, setHomePage] = useState(1);
   const [bills, setBills] = useState<Bill[]>([]);
   const [billItems, setBillItems] = useState<BillItem[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
@@ -991,6 +992,19 @@ export default function HomePage() {
     [bills, filter]
   );
 
+  // DATA RUMAH: tampilkan maksimal 20 rumah per halaman.
+  const homesPerPage = 20;
+  const totalHomePages = Math.max(1, Math.ceil(homes.length / homesPerPage));
+  const currentHomePage = Math.min(homePage, totalHomePages);
+  const visibleHomes = homes.slice(
+    (currentHomePage - 1) * homesPerPage,
+    currentHomePage * homesPerPage
+  );
+
+  useEffect(() => {
+    setHomePage(1);
+  }, [homes.length]);
+
   const paidBills = bills.filter((bill) => bill.status === "paid");
   const pendingBills = bills.filter((bill) => bill.status === "pending");
   const unpaidBills = bills.filter((bill) => bill.status === "unpaid");
@@ -1602,7 +1616,7 @@ return (
               </form>
 
               <div className="simple-list">
-                {homes.map((home) => (
+                {visibleHomes.map((home) => (
                   <div className="list-row" key={home.id}>
                     <div>
                       <b>{home.house_number}</b>
@@ -1612,6 +1626,43 @@ return (
                   </div>
                 ))}
               </div>
+
+              {homes.length > 0 && (
+                <div
+                  className="inline-form"
+                  style={{
+                    marginTop: 16,
+                    justifyContent: "space-between",
+                    alignItems: "center"
+                  }}
+                >
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    Menampilkan {((currentHomePage - 1) * homesPerPage) + 1}–
+                    {Math.min(currentHomePage * homesPerPage, homes.length)} dari {homes.length} rumah
+                  </span>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={currentHomePage <= 1}
+                      onClick={() => setHomePage((page) => Math.max(1, page - 1))}
+                    >
+                      ←
+                    </button>
+                    <span style={{ whiteSpace: "nowrap", fontSize: 13 }}>
+                      {currentHomePage} / {totalHomePages}
+                    </span>
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={currentHomePage >= totalHomePages}
+                      onClick={() => setHomePage((page) => Math.min(totalHomePages, page + 1))}
+                    >
+                      →
+                    </button>
+                  </div>
+                </div>
+              )}
             </section>
 
             {/* VERIFIKASI TRANSFER */}
@@ -2038,6 +2089,19 @@ function BillTable({
   bills: Bill[];
   homes: Home[];
 }) {
+  const [billPage, setBillPage] = useState(1);
+  const billsPerPage = 20;
+  const totalBillPages = Math.max(1, Math.ceil(bills.length / billsPerPage));
+  const currentBillPage = Math.min(billPage, totalBillPages);
+  const paginatedBills = bills.slice(
+    (currentBillPage - 1) * billsPerPage,
+    currentBillPage * billsPerPage
+  );
+
+  useEffect(() => {
+    setBillPage(1);
+  }, [bills]);
+
   if (!bills.length) {
     return (
       <p className="muted empty">
@@ -2061,7 +2125,7 @@ function BillTable({
         </thead>
 
         <tbody>
-          {bills.map((bill) => {
+          {paginatedBills.map((bill) => {
             const items = bill.bill_items || [];
             const paidItems = items.filter((item) => item.status === "paid");
             const pendingItems = items.filter((item) => item.status === "pending");
@@ -2091,6 +2155,43 @@ function BillTable({
           })}
         </tbody>
       </table>
+
+      {bills.length > 0 && (
+        <div
+          className="inline-form"
+          style={{
+            marginTop: 16,
+            justifyContent: "space-between",
+            alignItems: "center"
+          }}
+        >
+          <span className="muted" style={{ fontSize: 12 }}>
+            Menampilkan {((currentBillPage - 1) * billsPerPage) + 1}–
+            {Math.min(currentBillPage * billsPerPage, bills.length)} dari {bills.length} tagihan
+          </span>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <button
+              type="button"
+              className="secondary"
+              disabled={currentBillPage <= 1}
+              onClick={() => setBillPage((page) => Math.max(1, page - 1))}
+            >
+              ←
+            </button>
+            <span style={{ whiteSpace: "nowrap", fontSize: 13 }}>
+              {currentBillPage} / {totalBillPages}
+            </span>
+            <button
+              type="button"
+              className="secondary"
+              disabled={currentBillPage >= totalBillPages}
+              onClick={() => setBillPage((page) => Math.min(totalBillPages, page + 1))}
+            >
+              →
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
