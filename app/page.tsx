@@ -985,11 +985,21 @@ export default function HomePage() {
 
   // RINGKASAN DATA
   const visibleBills = useMemo(
-    () =>
-      bills.filter(
-        (bill) => filter === "all" || bill.status === filter
-      ),
-    [bills, filter]
+ () =>
+    bills
+      .filter((bill) => filter === "all" || bill.status === filter)
+      .sort((a, b) => {
+        // Periode terbaru dulu
+        const byPeriod = b.period.localeCompare(a.period);
+        if (byPeriod !== 0) return byPeriod;
+
+        // Dalam periode yang sama, urutkan nomor rumah (I4-11, I5-12, I6-02, J1-15, ...)
+        const houseA = homes.find((h) => h.id === a.home_id)?.house_number || "";
+        const houseB = homes.find((h) => h.id === b.home_id)?.house_number || "";
+
+        return houseA.localeCompare(houseB, "id", { numeric: true });
+      }),
+  [bills, homes, filter]
   );
 
   // DATA RUMAH: tampilkan maksimal 20 rumah per halaman.
