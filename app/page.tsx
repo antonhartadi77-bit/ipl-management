@@ -109,6 +109,20 @@ export default function HomePage() {
   const [isSignup, setIsSignup] = useState(false);
 
   const [homes, setHomes] = useState<Home[]>([]);
+  const [homePage, setHomePage] = useState(1);
+  const homesPerPage = 20;
+
+  const totalHomePages = Math.max(
+  1,
+  Math.ceil(homes.length / homesPerPage)
+);
+
+  const currentHomePage = Math.min(homePage, totalHomePages);
+
+  const visibleHomes = homes.slice(
+  (currentHomePage - 1) * homesPerPage,
+  currentHomePage * homesPerPage
+);
   const [bills, setBills] = useState<Bill[]>([]);
   const [billItems, setBillItems] = useState<BillItem[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
@@ -1392,7 +1406,7 @@ return (
                   }}
                 >
                   <option value="">-- Pilih rumah --</option>
-                  {homes.map((home) => (
+                  {visibleHomes.map((home) => (
                     <option key={home.id} value={home.id}>
                       {home.house_number} - {home.resident_name}
                     </option>
@@ -1612,6 +1626,29 @@ return (
                   </div>
                 ))}
               </div>
+              <div className="inline-form" style={{ marginTop: 16 }}>
+  <button
+    type="button"
+    className="secondary"
+    disabled={currentHomePage === 1}
+    onClick={() => setHomePage(currentHomePage - 1)}
+  >
+    ← Sebelumnya
+  </button>
+
+  <span>
+    Halaman {currentHomePage} dari {totalHomePages}
+  </span>
+
+  <button
+    type="button"
+    className="secondary"
+    disabled={currentHomePage === totalHomePages}
+    onClick={() => setHomePage(currentHomePage + 1)}
+  >
+    Berikutnya →
+  </button>
+</div>
             </section>
 
             {/* VERIFIKASI TRANSFER */}
