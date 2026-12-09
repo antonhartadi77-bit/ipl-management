@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "IPL Management",
+  title: "Cluster Celesta | Portal Pelaporan IPL",
   description: "Sistem pengelolaan iuran lingkungan perumahan",
 };
 
