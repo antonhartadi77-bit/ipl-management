@@ -133,6 +133,7 @@ export default function HomePage() {
   const [filter, setFilter] = useState("all");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
+  const [exportingReport, setExportingReport] = useState(false);
 
   // AUTH SESSION
   useEffect(() => {
@@ -736,6 +737,246 @@ export default function HomePage() {
     }
   }
 
+  // EXPORT LAPORAN IPL BULANAN KE EXCEL
+  async function exportMonthlyReport() {
+    if (profile?.role !== "admin") return;
+
+    setExportingReport(true);
+    setNotice("");
+
+    try {
+      const ExcelJS = (await import("exceljs")).default;
+      const workbook = new ExcelJS.Workbook();
+      workbook.creator = "Cluster Celesta";
+      workbook.subject = "Laporan pembayaran IPL bulanan";
+      workbook.title = `Laporan IPL ${periodLabel(period)}`;
+      workbook.created = new Date();
+
+      const periodBills = bills.filter((bill) => bill.period === period);
+      const billByHome = new Map(periodBills.map((bill) => [bill.home_id, bill]));
+      const itemsByBill = new Map<string, BillItem[]>();
+
+      billItems.forEach((item) => {
+        const current = itemsByBill.get(item.bill_id) || [];
+        current.push(item);
+        itemsByBill.set(item.bill_id, current);
+      });
+
+      const paidAmount = (bill: Bill | undefined, key: string) => {
+        if (!bill) return null;
+        const item = (itemsByBill.get(bill.id) || []).find(
+          (row) => row.component_key === key
+        );
+        // Hanya pembayaran yang sudah diverifikasi admin yang ditampilkan.
+        return item?.status === "paid" ? Number(item.amount || 0) : null;
+      };
+
+      const sortedHomes = [...homes].sort((a, b) =>
+        a.house_number.localeCompare(b.house_number, "id", { numeric: true })
+      );
+
+      const reportRows = sortedHomes.map((home) => {
+        const bill = billByHome.get(home.id);
+        const sampah = paidAmount(bill, "sampah");
+        const security = paidAmount(bill, "security");
+        const kas = paidAmount(bill, "kas");
+        const rukem = paidAmount(bill, "rukem");
+        const paidValues = [sampah, security, kas, rukem].filter(
+          (value): value is number => value !== null
+        );
+        const total = paidValues.reduce((sum, value) => sum + value, 0);
+        const fullyPaid = [sampah, security, kas, rukem].every(
+          (value) => value !== null
+        );
+        const hasPending = bill
+          ? (itemsByBill.get(bill.id) || []).some((item) => item.status === "pending")
+          : false;
+
+        return {
+          home,
+          bill,
+          sampah,
+          security,
+          kas,
+          rukem,
+          total,
+          status: fullyPaid ? "LUNAS" : hasPending ? "MENUNGGU VERIFIKASI" : "BELUM LUNAS"
+        };
+      });
+
+      // SHEET 1: REKAP sesuai format contoh yang diberikan.
+      const recap = workbook.addWorksheet("Rekap Bulanan", {
+        views: [{ state: "frozen", ySplit: 4 }],
+        pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1 }
+      });
+      recap.mergeCells("A1:H1");
+      recap.getCell("A1").value = "REKAP PEMBAYARAN IPL CLUSTER CELESTA";
+      recap.getCell("A1").font = { name: "Arial", size: 16, bold: true, color: { argb: "FFFFFFFF" } };
+      recap.getCell("A1").alignment = { horizontal: "center", vertical: "middle" };
+      recap.getCell("A1").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF286B58" } };
+      recap.getRow(1).height = 30;
+      recap.mergeCells("A2:H2");
+      recap.getCell("A2").value = `PERIODE ${periodLabel(period).toLocaleUpperCase("id-ID")}`;
+      recap.getCell("A2").font = { bold: true, color: { argb: "FF286B58" }, size: 12 };
+      recap.getCell("A2").alignment = { horizontal: "center" };
+      recap.mergeCells("A3:H3");
+      recap.getCell("A3").value = "Nominal hanya ditampilkan jika komponen sudah dibayar dan diverifikasi admin.";
+      recap.getCell("A3").font = { italic: true, color: { argb: "FF666666" }, size: 9 };
+      recap.getCell("A3").alignment = { horizontal: "center" };
+
+      const headers = ["NAMA", "BLOK", "SAMPAH", "SECURITY", "KAS", "RUKEM", "TOTAL", "STATUS"];
+      recap.addRow(headers);
+      const headerRow = recap.getRow(4);
+      headerRow.height = 24;
+      headerRow.eachCell((cell) => {
+        cell.font = { bold: true, color: { argb: "FFFFFFFF" }, size: 10 };
+        cell.alignment = { horizontal: "center", vertical: "middle" };
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF286B58" } };
+        cell.border = { top: { style: "thin" }, bottom: { style: "thin" }, left: { style: "thin" }, right: { style: "thin" } };
+      });
+
+      reportRows.forEach((row) => {
+        const excelRow = recap.addRow([
+          row.home.resident_name,
+          row.home.house_number,
+          row.sampah,
+          row.security,
+          row.kas,
+          row.rukem,
+          row.total || null,
+          row.status
+        ]);
+        excelRow.height = 22;
+        excelRow.eachCell((cell, colNumber) => {
+          cell.alignment = { horizontal: colNumber <= 2 || colNumber === 8 ? "center" : "right", vertical: "middle" };
+          cell.border = { top: { style: "thin", color: { argb: "FF777777" } }, bottom: { style: "thin", color: { argb: "FF777777" } }, left: { style: "thin", color: { argb: "FF777777" } }, right: { style: "thin", color: { argb: "FF777777" } } };
+          if (colNumber === 1) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFF1D0" } };
+          if (colNumber === 2) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE9B8B0" } };
+          if (colNumber === 3) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFE39B" } };
+          if (colNumber === 4) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFD8D8D8" } };
+          if (colNumber === 5) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFA8C9E8" } };
+          if (colNumber === 6) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFB5D6A5" } };
+          if (colNumber === 7) cell.font = { bold: true };
+          if (colNumber === 8) {
+            cell.font = { bold: true, color: { argb: row.status === "LUNAS" ? "FF16804A" : row.status === "MENUNGGU VERIFIKASI" ? "FF9A6700" : "FFB42318" } };
+          }
+          if (colNumber >= 3 && colNumber <= 7) cell.numFmt = '"Rp" #,##0;[Red]("Rp" #,##0);-';
+        });
+      });
+
+      const totalRow = recap.addRow([
+        "TOTAL PEMASUKAN",
+        "",
+        reportRows.reduce((sum, row) => sum + (row.sampah || 0), 0),
+        reportRows.reduce((sum, row) => sum + (row.security || 0), 0),
+        reportRows.reduce((sum, row) => sum + (row.kas || 0), 0),
+        reportRows.reduce((sum, row) => sum + (row.rukem || 0), 0),
+        reportRows.reduce((sum, row) => sum + row.total, 0),
+        ""
+      ]);
+      totalRow.eachCell((cell) => {
+        cell.font = { bold: true, color: { argb: "FFFFFFFF" } };
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF286B58" } };
+        cell.alignment = { horizontal: "center", vertical: "middle" };
+        cell.border = { top: { style: "thin" }, bottom: { style: "thin" }, left: { style: "thin" }, right: { style: "thin" } };
+      });
+      for (let col = 3; col <= 7; col++) totalRow.getCell(col).numFmt = '"Rp" #,##0;[Red]("Rp" #,##0);-';
+
+      recap.columns = [
+        { width: 28 }, { width: 18 }, { width: 16 }, { width: 16 },
+        { width: 14 }, { width: 14 }, { width: 18 }, { width: 24 }
+      ];
+      recap.autoFilter = { from: "A4", to: `H${Math.max(4, recap.rowCount - 1)}` };
+
+      // SHEET 2: Rincian status semua komponen, termasuk yang belum dibayar.
+      const detail = workbook.addWorksheet("Detail Komponen");
+      detail.addRow(["NAMA WARGA", "BLOK", "PERIODE", "KOMPONEN", "NOMINAL TAGIHAN", "STATUS", "NOMINAL DIBAYAR", "TANGGAL BAYAR"]);
+      reportRows.forEach((row) => {
+        const items = row.bill ? (itemsByBill.get(row.bill.id) || []) : [];
+        COMPONENTS.forEach((component) => {
+          const item = items.find((entry) => entry.component_key === component.key);
+          detail.addRow([
+            row.home.resident_name,
+            row.home.house_number,
+            period,
+            component.name,
+            item?.amount ?? component.amount,
+            item?.status === "paid" ? "LUNAS" : item?.status === "pending" ? "MENUNGGU VERIFIKASI" : "BELUM DIBAYAR",
+            item?.status === "paid" ? Number(item.amount || 0) : null,
+            item?.status === "paid" ? item.paid_at : null
+          ]);
+        });
+      });
+      detail.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
+      detail.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF286B58" } };
+      detail.columns = [{ width: 26 }, { width: 18 }, { width: 14 }, { width: 22 }, { width: 20 }, { width: 24 }, { width: 20 }, { width: 22 }];
+      detail.autoFilter = { from: "A1", to: `H${Math.max(1, detail.rowCount)}` };
+      detail.views = [{ state: "frozen", ySplit: 1 }];
+      detail.eachRow((row, rowNumber) => {
+        if (rowNumber > 1) {
+          row.getCell(5).numFmt = '"Rp" #,##0';
+          row.getCell(7).numFmt = '"Rp" #,##0';
+          row.getCell(8).numFmt = "dd mmm yyyy hh:mm";
+        }
+      });
+
+      // SHEET 3: Riwayat pembayaran yang tercatat untuk periode ini.
+      const history = workbook.addWorksheet("Riwayat Pembayaran");
+      history.addRow(["TANGGAL", "NAMA WARGA", "BLOK", "PERIODE", "KOMPONEN", "NOMINAL", "METODE", "REFERENSI / KETERANGAN", "STATUS"]);
+      payments
+        .filter((payment) => payment.bills?.period === period)
+        .sort((a, b) => a.created_at.localeCompare(b.created_at))
+        .forEach((payment) => {
+          const home = payment.bills?.homes;
+          const componentNames = (payment.payment_items || [])
+            .map((item) => item.bill_items?.component_name || "Komponen IPL")
+            .join(", ");
+          const amount = paymentTotal(payment);
+          history.addRow([
+            payment.created_at,
+            home?.resident_name || "-",
+            home?.house_number || "-",
+            period,
+            componentNames || "-",
+            amount,
+            payment.payment_method === "cash" ? "Tunai" : "Transfer",
+            payment.transfer_reference || "-",
+            payment.status === "verified" ? "TERVERIFIKASI" : payment.status === "pending" ? "MENUNGGU" : payment.status.toUpperCase()
+          ]);
+        });
+      history.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
+      history.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF286B58" } };
+      history.columns = [{ width: 22 }, { width: 26 }, { width: 18 }, { width: 14 }, { width: 34 }, { width: 18 }, { width: 14 }, { width: 36 }, { width: 20 }];
+      history.views = [{ state: "frozen", ySplit: 1 }];
+      history.autoFilter = { from: "A1", to: `I${Math.max(1, history.rowCount)}` };
+      history.eachRow((row, rowNumber) => {
+        if (rowNumber > 1) {
+          row.getCell(1).numFmt = "dd mmm yyyy hh:mm";
+          row.getCell(6).numFmt = '"Rp" #,##0';
+        }
+      });
+
+      const buffer = await workbook.xlsx.writeBuffer();
+      const blob = new Blob([buffer as BlobPart], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `Laporan-IPL-Cluster-Celesta-${period}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setNotice(`Laporan IPL ${periodLabel(period)} berhasil dibuat.`);
+    } catch (error: any) {
+      console.error("Export laporan IPL:", error);
+      setNotice("Gagal membuat Excel: " + (error?.message || "Terjadi kesalahan."));
+    } finally {
+      setExportingReport(false);
+    }
+  }
+
   // KELUAR
   async function signOut() {
     await supabase?.auth.signOut();
@@ -1089,6 +1330,41 @@ return (
                 Total komponen <b>{money(55000)}</b>
               </strong>
             </div>
+          </section>
+
+          {/* LAPORAN BULANAN */}
+          <section className="card section-card">
+            <div className="section-heading">
+              <div>
+                <p className="eyebrow">LAPORAN &amp; ARSIP</p>
+                <h2>Export laporan IPL bulanan</h2>
+                <p className="muted">
+                  Unduh rekap per rumah, rincian status komponen, dan riwayat pembayaran dalam satu file Excel.
+                </p>
+              </div>
+            </div>
+
+            <div className="inline-form">
+              <label>
+                Periode laporan
+                <input
+                  type="month"
+                  value={period}
+                  onChange={(e) => setPeriod(e.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="primary"
+                onClick={exportMonthlyReport}
+                disabled={exportingReport || homes.length === 0 || !period}
+              >
+                {exportingReport ? "Menyiapkan Excel..." : "Download Excel (.xlsx)"}
+              </button>
+            </div>
+            <p className="muted" style={{ marginTop: "12px", fontSize: "13px" }}>
+              Sel komponen yang belum lunas akan dikosongkan pada sheet rekap. Hanya pembayaran yang sudah diverifikasi admin yang dihitung sebagai pemasukan.
+            </p>
           </section>
 
           {/* PEMBAYARAN MANUAL */}
